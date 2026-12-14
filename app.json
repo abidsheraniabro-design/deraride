@@ -2,14 +2,41 @@
   "expo": {
     "name": "Dera Ride",
     "slug": "dera-ride",
-    "version": "1.0.2",
+    "version": "1.0.3",
+    "icon": "./assets/images/icon.png",
     "orientation": "portrait",
     "scheme": "deraride",
     "newArchEnabled": false,
     "userInterfaceStyle": "light",
-    "plugins": ["expo-router", "expo-secure-store", "expo-notifications"],
-    "android": { "package": "com.deraride.app", "compileSdkVersion": 34, "targetSdkVersion": 34, "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS"] },
-    "ios": { "bundleIdentifier": "com.deraride.app", "infoPlist": { "NSLocationWhenInUseUsageDescription": "Dera Ride uses your location to find pickup points and track active rides." } },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      ["expo-notifications", { "icon": "./assets/images/notification-icon.png", "color": "#D600C6" }],
+      ["expo-splash-screen", {
+        "image": "./assets/images/splash-icon.png",
+        "imageWidth": 220,
+        "resizeMode": "contain",
+        "backgroundColor": "#D600C6",
+        "dark": { "image": "./assets/images/splash-icon.png", "backgroundColor": "#D600C6" }
+      }]
+    ],
+    "android": {
+      "package": "com.deraride.app",
+      "compileSdkVersion": 34,
+      "targetSdkVersion": 34,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundImage": "./assets/images/adaptive-background.png",
+        "backgroundColor": "#D600C6",
+        "monochromeImage": "./assets/images/monochrome-icon.png"
+      },
+      "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS"]
+    },
+    "ios": {
+      "bundleIdentifier": "com.deraride.app",
+      "infoPlist": { "NSLocationWhenInUseUsageDescription": "Dera Ride uses your location to find pickup points and track active rides." }
+    },
+    "web": { "favicon": "./assets/images/favicon.png" },
     "extra": { "router": { "origin": false } }
   }
 }

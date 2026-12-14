@@ -1,4 +1,10 @@
-# Dera Ride
+<p align="center">
+  <img src="assets/images/icon.png" width="140" alt="Dera Ride neon D with map pin and car" />
+</p>
+
+<h1 align="center">Dera Ride</h1>
+
+<p align="center">Neon "D" brand mark: launcher icon, adaptive icon, monochrome themed icon, notification icon and splash all generated from <code>assets/brand/dera-ride-mark.png</code> into <code>assets/images/</code>.</p>
 
 Free-tier ride-hailing MVP with one Expo Router app and customer/driver role-based UI. Supabase is the only backend. Maps are a Leaflet + OpenStreetMap page inside `react-native-webview` (no Google Maps SDK, no API key), with Nominatim geocoding and the public OSRM demo with a Haversine fallback.
 
