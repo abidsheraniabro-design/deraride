@@ -51,3 +51,12 @@ The repository contains the real end-to-end paths for OAuth, role selection, pro
 - The app runs on the legacy React Native architecture (`newArchEnabled: false` in `app.json`) because the release build was unstable with the New Architecture on RN 0.81.
 - The map is HTML/Leaflet inside a WebView, so a missing Google Maps key cannot crash the app.
 - Google sign-in runs one browser session at a time: a pending flow is reused instead of opening a second consent screen, and the redirect URL is parsed once before the session is stored.
+
+### Sign-in does nothing, or the redirect fails
+
+The login screen shows the exact failure and the redirect URL it used, so the fix is visible on the device:
+
+- **Timed out / cancelled** — the browser never handed control back. Confirm the redirect URL shown on the login screen (default `deraride://`) is listed under Supabase → Authentication → URL Configuration. To use `deraride://auth-callback` instead, add that URL to Supabase and set `EXPO_PUBLIC_AUTH_REDIRECT=deraride://auth-callback` before building.
+- **`redirect_to` not allowed** — Supabase rejected the URL before Google opened; add it to the allow list or switch `EXPO_PUBLIC_AUTH_REDIRECT` back to `deraride://`.
+- **Could not open a browser** — the device has no browser able to handle the link. Install Chrome or any default browser.
+- Sign-in state is intentionally visible: the button shows "Opening Google…" plus the current step, and every exception is printed on screen and to logcat with an `[auth]` prefix (`adb logcat | grep '\[auth\]'`).

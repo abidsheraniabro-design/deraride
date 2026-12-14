@@ -20,6 +20,11 @@ jobs:
         run: |
           test -n "$EXPO_PUBLIC_SUPABASE_URL" || { echo "::error::EXPO_PUBLIC_SUPABASE_URL secret is not set"; exit 1; }
           test -n "$EXPO_PUBLIC_SUPABASE_ANON_KEY" || { echo "::error::EXPO_PUBLIC_SUPABASE_ANON_KEY secret is not set"; exit 1; }
+      - name: Confirm the public env the JS bundle will inline
+        run: |
+          echo "EXPO_PUBLIC_SUPABASE_URL present: $([ -n "$EXPO_PUBLIC_SUPABASE_URL" ] && echo yes || echo no)"
+          echo "EXPO_PUBLIC_SUPABASE_ANON_KEY present: $([ -n "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ] && echo yes || echo no)"
+          echo "OAuth redirect: ${EXPO_PUBLIC_AUTH_REDIRECT:-deraride:// (default from scheme)}"
       - uses: pnpm/action-setup@v4
         with: { version: 12 }
       - uses: actions/setup-node@v4
