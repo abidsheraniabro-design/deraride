@@ -22,6 +22,20 @@ OpenStreetMap tiles require visible attribution: © OpenStreetMap contributors. 
 
 `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_OSRM_URL`, `EXPO_PUBLIC_NOMINATIM_URL`, and `EXPO_PUBLIC_APP_SCHEME` are documented in `.env.example`. Never commit `.env` or service-role keys.
 
+CI reads the Supabase values from repository secrets of the same name and inlines them into the JS bundle. The build fails on purpose when either secret is missing, and a step afterwards greps the bundle inside the APK to prove the URL made it in.
+
+## Install the APK
+
+Download and install the newest build from the [releases page](https://github.com/abidsheraniabro-design/deraride/releases). Allow "Install unknown apps" for the browser or file manager when Android asks.
+
+CI signs each build with a freshly generated testing key (`signingConfigs.debug`), so a new APK does not upgrade over an earlier install: uninstall the old copy first. Account data lives in Supabase, so signing in again restores it.
+
+## If the release APK closes right after launch
+
+1. Connect the phone with USB debugging enabled, then run `adb logcat -c && adb logcat | grep -iE "deraride|AndroidRuntime|FATAL|ReactNative"` and launch the app.
+2. A JavaScript error shows up as `ReactNativeJS` with a message like `Missing Supabase environment variables`; native failures show as `AndroidRuntime: FATAL EXCEPTION` above the first `com.deraride.app` frame.
+3. `adb shell pm list packages | grep deraride` confirms the package, `adb shell dumpsys package com.deraride.app | grep -E "versionName|versionCode"` confirms the installed version.
+
 ## Scope and verification
 
 The repository contains the real end-to-end paths for OAuth, role selection, profile/car uploads, booking, realtime pending-ride delivery, driver status transitions, live location broadcast, chat, history, earnings, and rating database support. Device verification still requires a configured Supabase project, Google provider, and a physical Android/iOS run; this repository cannot honestly mark those external checks complete without those credentials and a device.

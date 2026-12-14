@@ -3,5 +3,16 @@ import { createClient } from '@supabase/supabase-js';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const key = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-if (!url || !key) throw new Error('Missing Supabase environment variables. Copy .env.example to .env.');
-export const supabase = createClient(url, key, { auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false } });
+
+// Expo inlines EXPO_PUBLIC_* values when Metro builds the bundle. If they are missing
+// the release app used to throw while this module loaded, which closes the app before
+// any screen can render. Keep the client constructible and show the problem in the UI.
+export const supabaseConfigError = !url || !key
+  ? 'This build has no EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY. Add both as GitHub Actions secrets and rebuild the APK.'
+  : null;
+
+export const supabase = createClient(
+  url || 'https://missing-env.supabase.co',
+  key || 'missing-env-anon-key',
+  { auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false } },
+);
