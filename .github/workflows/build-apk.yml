@@ -14,10 +14,10 @@ jobs:
         with: { node-version: 20, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
+        with: { distribution: zulu, java-version: 17 }
       - run: CI=1 pnpm exec expo prebuild --platform android
-      - run: cd android && ./gradlew assembleDebug assembleRelease
-      - uses: actions/upload-artifact@v4
-        with: { name: deraride-release-apk, path: android/app/build/outputs/apk/release/*.apk }
+      - name: Generate Android debug signing keystore
+        run: keytool -genkeypair -v -keystore android/app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - run: cd android && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: deraride-debug-apk, path: android/app/build/outputs/apk/debug/*.apk }

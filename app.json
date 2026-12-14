@@ -7,7 +7,7 @@
     "scheme": "deraride",
     "userInterfaceStyle": "light",
     "plugins": ["expo-router", "expo-secure-store", "expo-notifications"],
-    "android": { "package": "com.deraride.app", "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS"] },
+    "android": { "package": "com.deraride.app", "compileSdkVersion": 34, "targetSdkVersion": 34, "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS"] },
     "ios": { "bundleIdentifier": "com.deraride.app", "infoPlist": { "NSLocationWhenInUseUsageDescription": "Dera Ride uses your location to find pickup points and track active rides." } },
     "extra": { "router": { "origin": false } }
   }
