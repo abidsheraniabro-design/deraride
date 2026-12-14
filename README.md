@@ -1,6 +1,6 @@
 # Dera Ride
 
-Free-tier ride-hailing MVP with one Expo Router app and customer/driver role-based UI. Supabase is the only backend. Maps use `react-native-maps` with OpenStreetMap tiles, Nominatim geocoding, and the public OSRM demo with a Haversine fallback.
+Free-tier ride-hailing MVP with one Expo Router app and customer/driver role-based UI. Supabase is the only backend. Maps are a Leaflet + OpenStreetMap page inside `react-native-webview` (no Google Maps SDK, no API key), with Nominatim geocoding and the public OSRM demo with a Haversine fallback.
 
 ## Setup
 
@@ -16,7 +16,7 @@ The app never creates demo users or rides. A real Google account creates a real 
 
 No Google Maps SDK, Firebase, paid API, card-required service, SMS provider, or paid CI is used. GitHub Actions builds installable debug and unsigned release APK artifacts. The debug APK can be installed for testing; production distribution requires signing the release APK with your own keystore. GitHub-hosted Actions minutes are subject to GitHub's free allowance.
 
-OpenStreetMap tiles require visible attribution: © OpenStreetMap contributors. Nominatim and the OSRM public demo are community services with usage policies and rate limits; the app caches reverse-geocode results in memory and should be deployed with respectful request volume and a proper User-Agent.
+OpenStreetMap tiles require visible attribution, which Leaflet renders: © OpenStreetMap contributors. The map page loads Leaflet from unpkg and tiles from tile.openstreetmap.org, so the map needs a connection; markers, booking, and routing continue to work from cached state when tiles fail. Nominatim and the OSRM public demo are community services with usage policies and rate limits; the app caches reverse-geocode results in memory and should be deployed with respectful request volume and a proper User-Agent.
 
 ## Environment
 
@@ -39,3 +39,9 @@ CI signs each build with a freshly generated testing key (`signingConfigs.debug`
 ## Scope and verification
 
 The repository contains the real end-to-end paths for OAuth, role selection, profile/car uploads, booking, realtime pending-ride delivery, driver status transitions, live location broadcast, chat, history, earnings, and rating database support. Device verification still requires a configured Supabase project, Google provider, and a physical Android/iOS run; this repository cannot honestly mark those external checks complete without those credentials and a device.
+
+## Notes for release builds
+
+- The app runs on the legacy React Native architecture (`newArchEnabled: false` in `app.json`) because the release build was unstable with the New Architecture on RN 0.81.
+- The map is HTML/Leaflet inside a WebView, so a missing Google Maps key cannot crash the app.
+- Google sign-in runs one browser session at a time: a pending flow is reused instead of opening a second consent screen, and the redirect URL is parsed once before the session is stored.

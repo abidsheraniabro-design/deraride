@@ -2,9 +2,10 @@
   "expo": {
     "name": "Dera Ride",
     "slug": "dera-ride",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
     "scheme": "deraride",
+    "newArchEnabled": false,
     "userInterfaceStyle": "light",
     "plugins": ["expo-router", "expo-secure-store", "expo-notifications"],
     "android": { "package": "com.deraride.app", "compileSdkVersion": 34, "targetSdkVersion": 34, "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS"] },

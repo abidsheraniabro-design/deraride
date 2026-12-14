@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { MapView } from '@/components/MapView';
@@ -7,4 +7,167 @@ import { reverseGeocode, searchPlaces } from '@/lib/geocoding';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
-export default function Home() { const user = useAuthStore(s => s.session?.user); const [pickup, setPickup] = useState<Coordinates | null>(null); const [pickupAddress, setPickupAddress] = useState('Finding your pickup…'); const [locationError, setLocationError] = useState(''); const [drop, setDrop] = useState<Coordinates | null>(null); const [dropAddress, setDropAddress] = useState(''); const [suggestions, setSuggestions] = useState<Array<{display_name:string;lat:string;lon:string}>>([]); const [route, setRoute] = useState<Coordinates[]>([]); const [distanceKm, setDistanceKm] = useState<number | null>(null); const [fare, setFare] = useState<number | null>(null); const [routing, setRouting] = useState(false); const [booking, setBooking] = useState(false); const [searching, setSearching] = useState(false); useEffect(() => { let active = true; getCurrentLocation().then(c => { if (active) setPickup(c); return reverseGeocode(c); }).then(address => { if (active) setPickupAddress(address); }).catch(e => { if (active) { setLocationError(e instanceof Error ? e.message : 'Location unavailable'); setPickupAddress('Choose a pickup by allowing location access.'); } }); return () => { active = false; }; }, []); async function calculateRoute(c: Coordinates) { if (!pickup) return; setRouting(true); try { const r = await routeBetween(pickup, c); setRoute(r.coordinates); setDistanceKm(r.distanceKm); setFare(180 + r.distanceKm * 55); } catch (e) { setFare(null); Alert.alert('Route unavailable', e instanceof Error ? e.message : 'Please try another destination.'); } finally { setRouting(false); } } async function chooseDrop(item: {display_name:string;lat:string;lon:string}) { const c = { latitude: Number(item.lat), longitude: Number(item.lon) }; setDrop(c); setDropAddress(item.display_name); setSuggestions([]); await calculateRoute(c); } async function chooseMapPin(c: Coordinates) { setDrop(c); setFare(null); setDistanceKm(null); try { setDropAddress(await reverseGeocode(c)); } catch { setDropAddress('Map pin'); } await calculateRoute(c); } async function updateSearch(q: string) { setDropAddress(q); setDrop(null); setFare(null); setDistanceKm(null); if (q.trim().length < 3) { setSuggestions([]); return; } setSearching(true); try { setSuggestions(await searchPlaces(q)); } catch { setSuggestions([]); } finally { setSearching(false); } } async function book() { if (!pickup || !drop || !user || fare === null || distanceKm === null || booking || routing) return; setBooking(true); const { data, error } = await supabase.from('rides').insert({ customer_id: user.id, pickup_lat: pickup.latitude, pickup_lng: pickup.longitude, pickup_address: pickupAddress, drop_lat: drop.latitude, drop_lng: drop.longitude, drop_address: dropAddress, distance_km: distanceKm, fare }).select().single(); setBooking(false); if (error) return Alert.alert('Booking failed', error.message); router.push(`/(customer)/ride/${data.id}`); } return <View style={{ flex: 1 }}><View style={{ height: '52%' }}>{pickup ? <MapView center={pickup} drop={drop || undefined} route={route} onPress={chooseMapPin} /> : <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}><Text>{locationError || 'Waiting for location…'}</Text><Pressable onPress={() => { setLocationError(''); void getCurrentLocation().then(c => { setPickup(c); return reverseGeocode(c); }).then(setPickupAddress).catch(e => setLocationError(e instanceof Error ? e.message : 'Location unavailable')); }} style={{ marginTop: 12, padding: 12, backgroundColor: '#1f8a70', borderRadius: 9 }}><Text style={{ color: 'white' }}>Try location again</Text></Pressable></View>}</View><View style={{ flex: 1, padding: 16, gap: 8, backgroundColor: '#f8fafc' }}><View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ fontWeight: '700' }}>Pickup</Text><View style={{ flexDirection: 'row', gap: 12 }}><Pressable onPress={() => router.push('/(customer)/history')}><Text>History</Text></Pressable><Pressable onPress={() => router.push('/(customer)/profile')}><Text>Profile</Text></Pressable></View></View><Text>{pickupAddress}</Text><TextInput value={dropAddress} onChangeText={updateSearch} placeholder="Where to? Search an address" style={{ backgroundColor: 'white', borderWidth: 1, borderColor: '#cbd5e1', padding: 13, borderRadius: 10 }} />{searching && <Text>Searching addresses…</Text>}{suggestions.map(s => <Pressable key={`${s.lat}:${s.lon}`} onPress={() => void chooseDrop(s)}><Text style={{ padding: 8 }}>{s.display_name}</Text></Pressable>)}{fare !== null && <Text style={{ fontSize: 18, fontWeight: '700' }}>Estimated fare: PKR {fare.toFixed(0)} · {distanceKm?.toFixed(1)} km</Text>}<Pressable disabled={!pickup || !drop || fare === null || booking || routing} onPress={book} style={{ backgroundColor: '#1f8a70', padding: 15, borderRadius: 10, opacity: !pickup || !drop || fare === null || booking || routing ? .5 : 1 }}><Text style={{ textAlign: 'center', color: 'white', fontWeight: '700' }}>{booking ? 'Booking…' : routing ? 'Calculating route…' : 'Book Ride'}</Text></Pressable></View></View>; }
+
+export default function Home() {
+  const user = useAuthStore(s => s.session?.user);
+  const [pickup, setPickup] = useState<Coordinates | null>(null);
+  const [pickupAddress, setPickupAddress] = useState('Finding your pickup…');
+  const [locationError, setLocationError] = useState('');
+  const [drop, setDrop] = useState<Coordinates | null>(null);
+  const [dropAddress, setDropAddress] = useState('');
+  const [suggestions, setSuggestions] = useState<Array<{ display_name: string; lat: string; lon: string }>>([]);
+  const [route, setRoute] = useState<Coordinates[]>([]);
+  const [distanceKm, setDistanceKm] = useState<number | null>(null);
+  const [fare, setFare] = useState<number | null>(null);
+  const [routing, setRouting] = useState(false);
+  const [booking, setBooking] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const loadLocation = useCallback(async () => {
+    setLocationError('');
+    try {
+      const current = await getCurrentLocation();
+      if (!mounted.current) return;
+      setPickup(current);
+      try {
+        const address = await reverseGeocode(current);
+        if (mounted.current) setPickupAddress(address);
+      } catch {
+        if (mounted.current) setPickupAddress('Pickup from your current location');
+      }
+    } catch (error) {
+      if (!mounted.current) return;
+      setLocationError(error instanceof Error ? error.message : 'Location unavailable');
+      setPickupAddress('Choose a pickup by allowing location access.');
+    }
+  }, []);
+
+  useEffect(() => { void loadLocation(); }, [loadLocation]);
+
+  async function calculateRoute(destination: Coordinates) {
+    if (!pickup) return;
+    setRouting(true);
+    try {
+      const result = await routeBetween(pickup, destination);
+      if (!mounted.current) return;
+      setRoute(result.coordinates);
+      setDistanceKm(result.distanceKm);
+      setFare(180 + result.distanceKm * 55);
+    } catch (error) {
+      if (!mounted.current) return;
+      setFare(null);
+      Alert.alert('Route unavailable', error instanceof Error ? error.message : 'Please try another destination.');
+    } finally {
+      if (mounted.current) setRouting(false);
+    }
+  }
+
+  async function chooseDrop(item: { display_name: string; lat: string; lon: string }) {
+    const destination = { latitude: Number(item.lat), longitude: Number(item.lon) };
+    setDrop(destination);
+    setDropAddress(item.display_name);
+    setSuggestions([]);
+    await calculateRoute(destination);
+  }
+
+  async function chooseMapPin(location: Coordinates) {
+    setDrop(location);
+    setFare(null);
+    setDistanceKm(null);
+    try {
+      const address = await reverseGeocode(location);
+      if (mounted.current) setDropAddress(address);
+    } catch {
+      if (mounted.current) setDropAddress('Map pin');
+    }
+    await calculateRoute(location);
+  }
+
+  async function updateSearch(query: string) {
+    setDropAddress(query);
+    setDrop(null);
+    setFare(null);
+    setDistanceKm(null);
+    setRoute([]);
+    if (query.trim().length < 3) {
+      setSuggestions([]);
+      return;
+    }
+    setSearching(true);
+    try {
+      const found = await searchPlaces(query);
+      if (mounted.current) setSuggestions(found);
+    } catch {
+      if (mounted.current) setSuggestions([]);
+    } finally {
+      if (mounted.current) setSearching(false);
+    }
+  }
+
+  async function book() {
+    if (!pickup || !drop || !user || fare === null || distanceKm === null || booking || routing) return;
+    setBooking(true);
+    const { data, error } = await supabase.from('rides').insert({
+      customer_id: user.id,
+      pickup_lat: pickup.latitude,
+      pickup_lng: pickup.longitude,
+      pickup_address: pickupAddress,
+      drop_lat: drop.latitude,
+      drop_lng: drop.longitude,
+      drop_address: dropAddress,
+      distance_km: distanceKm,
+      fare,
+    }).select().single();
+    if (!mounted.current) return;
+    setBooking(false);
+    if (error) { Alert.alert('Booking failed', error.message); return; }
+    router.push(`/(customer)/ride/${data.id}`);
+  }
+
+  return <View style={{ flex: 1 }}>
+    <View style={{ height: '52%' }}>
+      {pickup
+        ? <MapView center={pickup} drop={drop || undefined} route={route} onPress={chooseMapPin} />
+        : <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
+          <Text>{locationError || 'Waiting for location…'}</Text>
+          <Pressable onPress={() => void loadLocation()} style={{ marginTop: 12, padding: 12, backgroundColor: '#1f8a70', borderRadius: 9 }}>
+            <Text style={{ color: 'white' }}>Try location again</Text>
+          </Pressable>
+        </View>}
+    </View>
+    <View style={{ flex: 1, padding: 16, gap: 8, backgroundColor: '#f8fafc' }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontWeight: '700' }}>Pickup</Text>
+        <View style={{ flexDirection: 'row', gap: 12 }}>
+          <Pressable onPress={() => router.push('/(customer)/history')}><Text>History</Text></Pressable>
+          <Pressable onPress={() => router.push('/(customer)/profile')}><Text>Profile</Text></Pressable>
+        </View>
+      </View>
+      <Text>{pickupAddress}</Text>
+      <TextInput
+        value={dropAddress}
+        onChangeText={updateSearch}
+        placeholder="Where to? Search an address"
+        style={{ backgroundColor: 'white', borderWidth: 1, borderColor: '#cbd5e1', padding: 13, borderRadius: 10 }}
+      />
+      {searching && <Text>Searching addresses…</Text>}
+      {suggestions.map(place => <Pressable key={`${place.lat}:${place.lon}`} onPress={() => void chooseDrop(place)}>
+        <Text style={{ padding: 8 }}>{place.display_name}</Text>
+      </Pressable>)}
+      {fare !== null && <Text style={{ fontSize: 18, fontWeight: '700' }}>Estimated fare: PKR {fare.toFixed(0)} · {distanceKm?.toFixed(1)} km</Text>}
+      <Pressable
+        disabled={!pickup || !drop || fare === null || booking || routing}
+        onPress={book}
+        style={{ backgroundColor: '#1f8a70', padding: 15, borderRadius: 10, opacity: !pickup || !drop || fare === null || booking || routing ? .5 : 1 }}
+      >
+        <Text style={{ textAlign: 'center', color: 'white', fontWeight: '700' }}>{booking ? 'Booking…' : routing ? 'Calculating route…' : 'Book Ride'}</Text>
+      </Pressable>
+    </View>
+  </View>;
+}
