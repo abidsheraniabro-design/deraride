@@ -161,10 +161,13 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
         </Text>
       </View>
 
+      {/* The header above lives inside this screen root, so the KAV frame
+          already starts at the top of the window. Passing the header height
+          here would double-count it and leave a gap above the keyboard. */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={headerHeight}
+        keyboardVerticalOffset={0}
       >
         {loading ? (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
