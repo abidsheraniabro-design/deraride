@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Alert, FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { ChatBubble } from '@/components/ChatBubble';
-import { supabase } from '@/lib/supabase';
-import { useAuthStore } from '@/store/authStore';
-type Message={id:string;content:string|null;sender_id:string;created_at:string};
-export default function Chat(){const {id}=useLocalSearchParams<{id:string}>();const user=useAuthStore(s=>s.session?.user)!;const [messages,setMessages]=useState<Message[]>([]);const [text,setText]=useState('');useEffect(()=>{supabase.from('messages').select('*').eq('ride_id',id).order('created_at').then(({data})=>setMessages((data||[]) as Message[]));const c=supabase.channel(`messages-driver-${id}`).on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:`ride_id=eq.${id}`},p=>setMessages(m=>[...m,p.new as Message])).subscribe();return()=>{void supabase.removeChannel(c)}},[id]);async function send(){if(!text.trim())return;const value=text.trim();setText('');const {error}=await supabase.from('messages').insert({ride_id:id,sender_id:user.id,content:value});if(error){setText(value);Alert.alert('Message failed',error.message)}}return <View style={{flex:1,padding:16}}><FlatList data={messages} keyExtractor={m=>m.id} renderItem={({item})=><ChatBubble text={item.content||''} mine={item.sender_id===user.id}/>} /><View style={{flexDirection:'row',gap:8}}><TextInput value={text} onChangeText={setText} placeholder="Write a message" style={{flex:1,borderWidth:1,borderColor:'#cbd5e1',borderRadius:9,padding:12}}/><Pressable onPress={send} style={{padding:12,backgroundColor:'#1f8a70',borderRadius:9}}><Text style={{color:'white'}}>Send</Text></Pressable></View></View>}
+import { RideChat } from '@/components/RideChat';
+
+export default function Chat() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <RideChat rideId={String(id ?? '')} title="Chat with your rider" />;
+}

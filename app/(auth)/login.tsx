@@ -63,6 +63,6 @@ export default function Login() {
     <View style={{ marginTop: 16, padding: 14, borderRadius: 12, backgroundColor: '#f7e3f7' }}>
       <Text style={{ color: '#6b21a8', fontSize: 13, textAlign: 'center' }}>Google OAuth must be enabled in Supabase and the redirect URL above allow-listed before signing in. OpenStreetMap, no Google Maps key and no paid services.</Text>
     </View>
-    <Text style={{ marginTop: 20, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>v1.0.4</Text>
+    <Text style={{ marginTop: 20, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>v1.0.5</Text>
   </ScrollView>;
 }
