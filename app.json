@@ -2,7 +2,7 @@
   "expo": {
     "name": "Dera Ride",
     "slug": "dera-ride",
-    "version": "1.0.6",
+    "version": "1.0.7",
     "icon": "./assets/images/icon.png",
     "orientation": "portrait",
     "scheme": "deraride",
@@ -30,6 +30,12 @@
             "backgroundColor": "#F8FAFC"
           }
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Dera Ride uses the microphone to record voice messages in ride chat."
+        }
       ]
     ],
     "android": {
@@ -45,7 +51,8 @@
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
+        "RECORD_AUDIO"
       ]
     },
     "ios": {

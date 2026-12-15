@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-function formatTime(iso?: string) {
+export function formatTime(iso?: string) {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';

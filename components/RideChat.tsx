@@ -14,13 +14,36 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
 import { ChatBubble } from './ChatBubble';
+import { VoiceBubble } from './VoiceBubble';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 
-type Message = { id: string; content: string | null; sender_id: string; created_at: string };
+type Message = {
+  id: string;
+  content: string | null;
+  sender_id: string;
+  created_at: string;
+  message_type: string | null;
+  audio_url: string | null;
+  audio_duration: number | null;
+};
 
 const HEADER_BAR_HEIGHT = 56;
+
+function formatDuration(seconds: number) {
+  const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+  const minutes = Math.floor(safe / 60);
+  const rest = Math.floor(safe % 60);
+  return `${minutes}:${String(rest).padStart(2, '0')}`;
+}
 
 export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; title?: string }) {
   const insets = useSafeAreaInsets();
@@ -33,6 +56,10 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [uploadingVoice, setUploadingVoice] = useState(false);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(recorder, 200);
 
   const listRef = useRef<FlatList<Message>>(null);
   // Only follow new messages when the reader is already at the bottom, so
@@ -74,7 +101,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
 
     void supabase
       .from('messages')
-      .select('id,content,sender_id,created_at')
+      .select('id,content,sender_id,created_at,message_type,audio_url,audio_duration')
       .eq('ride_id', rideId)
       .order('created_at', { ascending: true })
       .then(({ data, error }) => {
@@ -112,8 +139,8 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
     setText('');
     const { data, error } = await supabase
       .from('messages')
-      .insert({ ride_id: rideId, sender_id: user.id, content: value })
-      .select('id,content,sender_id,created_at')
+      .insert({ ride_id: rideId, sender_id: user.id, content: value, message_type: 'text' })
+      .select('id,content,sender_id,created_at,message_type,audio_url,audio_duration')
       .single();
     if (error) {
       setSendError(error.message);
@@ -127,6 +154,91 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
       scrollToEnd();
     }
     setSending(false);
+  }
+
+  function errorText(error: unknown) {
+    return error instanceof Error ? error.message : JSON.stringify(error);
+  }
+
+  async function startRecording() {
+    if (recording || uploadingVoice || sending) return;
+    setSendError('');
+    Keyboard.dismiss();
+    try {
+      const permission = await requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        setSendError('Microphone permission is required to record a voice message.');
+        return;
+      }
+      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setRecording(true);
+    } catch (error) {
+      setSendError(`Could not start recording: ${errorText(error)}`);
+    }
+  }
+
+  async function stopRecording(mode: 'send' | 'cancel') {
+    if (!recording) return;
+    setRecording(false);
+    try {
+      const durationMillis = recorderState.durationMillis;
+      await recorder.stop();
+      const uri = recorder.uri;
+      if (mode === 'cancel') return;
+      if (!uri) throw new Error('The recording produced no audio file.');
+      const seconds = durationMillis / 1000;
+      if (seconds < 0.5) {
+        setSendError('Voice message too short — hold the mic a little longer.');
+        return;
+      }
+      await uploadVoice(uri, seconds);
+    } catch (error) {
+      setSendError(`Could not finish the recording: ${errorText(error)}`);
+    } finally {
+      void setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
+    }
+  }
+
+  async function uploadVoice(uri: string, seconds: number) {
+    if (!user) return;
+    setUploadingVoice(true);
+    setSendError('');
+    try {
+      const blob = await (await fetch(uri)).blob();
+      const path = `${rideId}/${user.id}/${Date.now()}.m4a`;
+      const { error: uploadError } = await supabase.storage
+        .from('chat-voice')
+        .upload(path, blob, { contentType: 'audio/mp4', upsert: false });
+      if (uploadError) throw uploadError;
+
+      const audioUrl = supabase.storage.from('chat-voice').getPublicUrl(path).data.publicUrl;
+      const { data, error } = await supabase
+        .from('messages')
+        .insert({
+          ride_id: rideId,
+          sender_id: user.id,
+          content: null,
+          message_type: 'voice',
+          audio_url: audioUrl,
+          audio_duration: Number(seconds.toFixed(1)),
+        })
+        .select('id,content,sender_id,created_at,message_type,audio_url,audio_duration')
+        .single();
+      if (error) throw error;
+
+      if (data) {
+        const inserted = data as Message;
+        setMessages(prev => (prev.some(m => m.id === inserted.id) ? prev : [...prev, inserted]));
+        atBottom.current = true;
+        scrollToEnd();
+      }
+    } catch (error) {
+      setSendError(`Voice message not sent: ${errorText(error)}`);
+    } finally {
+      setUploadingVoice(false);
+    }
   }
 
   const canSend = Boolean(text.trim()) && !sending;
@@ -202,13 +314,22 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
                 </Text>
               </View>
             }
-            renderItem={({ item }) => (
-              <ChatBubble
-                text={item.content ?? ''}
-                mine={item.sender_id === user?.id}
-                createdAt={item.created_at}
-              />
-            )}
+            renderItem={({ item }) => {
+              const mine = item.sender_id === user?.id;
+              if (item.message_type === 'voice' && item.audio_url) {
+                return (
+                  <VoiceBubble
+                    uri={item.audio_url}
+                    duration={Number(item.audio_duration) || 0}
+                    mine={mine}
+                    createdAt={item.created_at}
+                  />
+                );
+              }
+              return (
+                <ChatBubble text={item.content ?? ''} mine={mine} createdAt={item.created_at} />
+              );
+            }}
           />
         )}
 
@@ -236,44 +357,113 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
             backgroundColor: '#ffffff',
           }}
         >
-          <TextInput
-            value={text}
-            onChangeText={setText}
-            placeholder="Message"
-            placeholderTextColor="#94a3b8"
-            multiline
-            maxLength={2000}
-            accessibilityLabel="Message"
-            style={{
-              flex: 1,
-              minHeight: 42,
-              maxHeight: 120,
-              paddingHorizontal: 16,
-              paddingTop: 10,
-              paddingBottom: 10,
-              borderRadius: 21,
-              backgroundColor: '#f1f5f9',
-              color: '#0f172a',
-              fontSize: 16,
-            }}
-          />
-          <Pressable
-            onPress={send}
-            disabled={!canSend}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel="Send message"
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 21,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: canSend ? '#1f8a70' : '#cbd5e1',
-            }}
-          >
-            <Ionicons name="send" size={19} color="#ffffff" />
-          </Pressable>
+          {recording ? (
+            <>
+              <View
+                style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#dc2626', marginBottom: 16 }}
+              />
+              <Text
+                style={{
+                  minWidth: 44,
+                  marginBottom: 12,
+                  color: '#0f172a',
+                  fontSize: 15,
+                  fontWeight: '600',
+                  fontVariant: ['tabular-nums'],
+                }}
+              >
+                {formatDuration(recorderState.durationMillis / 1000)}
+              </Text>
+              <Text style={{ flex: 1, marginBottom: 12, color: '#64748b', fontSize: 14 }}>
+                Recording voice message…
+              </Text>
+              <Pressable
+                onPress={() => void stopRecording('cancel')}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel recording"
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 21,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: '#fee2e2',
+                }}
+              >
+                <Ionicons name="trash-outline" size={19} color="#b91c1c" />
+              </Pressable>
+              <Pressable
+                onPress={() => void stopRecording('send')}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Send voice message"
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 21,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: '#1f8a70',
+                }}
+              >
+                <Ionicons name="checkmark" size={22} color="#ffffff" />
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <TextInput
+                value={text}
+                onChangeText={setText}
+                placeholder="Message"
+                placeholderTextColor="#94a3b8"
+                multiline
+                maxLength={2000}
+                accessibilityLabel="Message"
+                style={{
+                  flex: 1,
+                  minHeight: 42,
+                  maxHeight: 120,
+                  paddingHorizontal: 16,
+                  paddingTop: 10,
+                  paddingBottom: 10,
+                  borderRadius: 21,
+                  backgroundColor: '#f1f5f9',
+                  color: '#0f172a',
+                  fontSize: 16,
+                }}
+              />
+              {uploadingVoice ? (
+                <View
+                  style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <ActivityIndicator color="#1f8a70" />
+                </View>
+              ) : (
+                <Pressable
+                  onPress={canSend ? send : startRecording}
+                  disabled={sending || (!canSend && uploadingVoice)}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={canSend ? 'Send message' : 'Record voice message'}
+                  style={{
+                    width: 42,
+                    height: 42,
+                    borderRadius: 21,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: canSend ? '#1f8a70' : sending ? '#cbd5e1' : '#e2f2ee',
+                  }}
+                >
+                  <Ionicons
+                    name={canSend ? 'send' : 'mic'}
+                    size={canSend ? 19 : 20}
+                    color={canSend || sending ? '#ffffff' : '#1f8a70'}
+                  />
+                </Pressable>
+              )}
+            </>
+          )}
         </View>
       </KeyboardAvoidingView>
     </View>

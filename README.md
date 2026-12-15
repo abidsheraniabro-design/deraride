@@ -52,6 +52,7 @@ The repository contains the real end-to-end paths for OAuth, role selection, pro
 - The map is HTML/Leaflet inside a WebView, so a missing Google Maps key cannot crash the app.
 - Google sign-in runs one browser session at a time: a pending flow is reused instead of opening a second consent screen, and the redirect URL is parsed once before the session is stored.
 - Ride chat (customer and driver) uses one shared screen: message bubbles with HH:mm timestamps, realtime inserts, auto-scroll, and a resizing keyboard via `softwareKeyboardLayoutMode: "resize"` plus `KeyboardAvoidingView` and safe-area bottom padding.
+- Voice messages: tap the mic to record, the check button uploads to the `chat-voice` bucket and inserts a `messages` row with `message_type='voice'`, `audio_url` and `audio_duration` (seconds); bubbles show a play/pause button with progress. Apply `supabase/migrations/0002_chat_voice.sql` to a project that does not have the columns/bucket yet.
 - Branding: the blue neon "D" mark is unchanged and now sits on a light monochrome mountain landscape (`icon.png`, 1024x1024). The adaptive icon keeps the same foreground on a light grey background, the splash and login use a charcoal/white/dark-green palette, and "Developed by Abid Sherani" plus the version appear on the open screen, splash image and login footer.
 
 ### Sign-in does nothing, or the redirect fails
