@@ -24,8 +24,10 @@ import {
   useAudioRecorderState,
   type RecordingOptions,
 } from 'expo-audio';
+import { File } from 'expo-file-system';
 import { ChatBubble } from './ChatBubble';
 import { VoiceBubble } from './VoiceBubble';
+import { withRetry } from '@/lib/network';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 
@@ -285,11 +287,14 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
     setUploadingVoice(true);
     setSendError('');
     try {
-      const blob = await (await fetch(uri)).blob();
       const path = `${rideId}/${uuidV4()}.m4a`;
-      const { error: uploadError } = await supabase.storage
-        .from('chat-voice')
-        .upload(path, blob, { contentType: 'audio/mp4', upsert: false });
+      // Upload an ArrayBuffer (no FormData/Blob) for reliable Android release uploads.
+      const { error: uploadError } = await withRetry('Voice upload', async () => {
+        const bytes = await new File(uri).arrayBuffer();
+        return supabase.storage
+          .from('chat-voice')
+          .upload(path, bytes, { contentType: 'audio/mp4', upsert: false });
+      });
       if (uploadError) throw uploadError;
 
       const audioUrl = supabase.storage.from('chat-voice').getPublicUrl(path).data.publicUrl;

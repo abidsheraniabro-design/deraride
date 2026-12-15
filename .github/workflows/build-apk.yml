@@ -43,6 +43,29 @@ jobs:
           EXPO_PUBLIC_NOMINATIM_URL: https://nominatim.openstreetmap.org
           EXPO_PUBLIC_APP_SCHEME: deraride
         run: CI=1 pnpm exec expo prebuild --platform android
+      - name: Verify release network hardening (Proguard keep rules + INTERNET permission)
+        run: |
+          set -euo pipefail
+          RULES=android/app/proguard-rules.pro
+          touch "$RULES"
+          while IFS= read -r rule; do
+            if [ -n "$rule" ]; then
+              grep -qxF "$rule" "$RULES" || printf '%s\n' "$rule" >> "$RULES"
+            fi
+          done <<'EOF'
+          -dontwarn okhttp3.**
+          -dontwarn okio.**
+          -dontwarn javax.annotation.**
+          -keep class com.facebook.react.modules.network.** { *; }
+          -keep public class com.facebook.react.** { public *; }
+          EOF
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'android.permission.INTERNET' "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n  <application|' "$MANIFEST"
+          fi
+          grep -q 'android.permission.INTERNET' "$MANIFEST"
+          grep -q 'com.facebook.react.modules.network' "$RULES"
+          echo "Release hardening verified: Proguard network keep rules and main-manifest INTERNET permission present."
       - name: Generate keystore used by the release signing config
         run: keytool -genkeypair -v -keystore android/app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
       - name: Build standalone release APK with embedded JavaScript bundle
@@ -73,11 +96,14 @@ jobs:
           grep -qF "ride-chat-" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ride chat screen"; exit 1; }
           grep -qF "exchangeCodeForSession" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the OAuth code exchange"; exit 1; }
 
+          PERMISSIONS=$("$AAPT2" dump permissions "$APK")
+          echo "$PERMISSIONS" | grep -qF "android.permission.INTERNET" || { echo "::error::Release APK does not declare android.permission.INTERNET"; exit 1; }
+
           MANIFEST=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$APK")
           echo "$MANIFEST" | grep -qF "windowSoftInputMode" || { echo "::error::Manifest has no windowSoftInputMode"; exit 1; }
           echo "$MANIFEST" | grep -qF "0x00000010" || { echo "::error::Manifest does not use adjustResize (0x10)"; exit 1; }
           echo "$MANIFEST" | grep -qE 'scheme.*="deraride"' || { echo "::error::Manifest has no deraride deep-link scheme"; exit 1; }
 
-          echo "APK verified: versionName=$VERSION_NAME, bundle has Supabase URL+anon key, OSRM, Nominatim, ride-chat, OAuth exchange, adjustResize, deraride scheme"
+          echo "APK verified: versionName=$VERSION_NAME, bundle has Supabase URL+anon key, OSRM, Nominatim, ride-chat, OAuth exchange, INTERNET permission, adjustResize, deraride scheme"
       - uses: actions/upload-artifact@v4
         with: { name: deraride-release-apk, path: android/app/build/outputs/apk/release/*.apk }

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Dera Ride",
     "slug": "dera-ride",
-    "version": "1.0.8",
+    "version": "1.0.9",
     "icon": "./assets/images/icon.png",
     "orientation": "portrait",
     "scheme": "deraride",
@@ -51,6 +51,7 @@
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
+        "INTERNET",
         "POST_NOTIFICATIONS",
         "RECORD_AUDIO"
       ]

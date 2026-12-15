@@ -11,4 +11,11 @@
 -keep class com.swmansion.reanimated.** { *; }
 -keep class com.facebook.react.turbomodule.** { *; }
 
+# Release networking: keep OkHttp and React Native's native network module.
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-keep class com.facebook.react.modules.network.** { *; }
+-keep public class com.facebook.react.** { public *; }
+
 # Add any project specific keep options here:

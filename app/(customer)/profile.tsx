@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { signOut } from '@/lib/auth';
 import { uploadCompressedImage } from '@/lib/images';
+import { describeError } from '@/lib/network';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 
@@ -15,9 +16,20 @@ export default function Profile() {
 
   async function choosePhoto() {
     if (!profile) return;
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
-    if (result.canceled) return;
-    const asset = result.assets[0];
+    let asset: ImagePicker.ImagePickerAsset;
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 1,
+        base64: true,
+      });
+      if (result.canceled) return;
+      asset = result.assets[0];
+    } catch (e) {
+      console.log('[customer-profile] Picking photo failed full error:', e);
+      Alert.alert('Picking photo failed', describeError(e));
+      return;
+    }
     try {
       setBusy(true);
       // Fixed key + upsert: a new avatar replaces the old file in storage.
@@ -30,7 +42,8 @@ export default function Profile() {
       );
       setAvatar(url);
     } catch (e) {
-      Alert.alert('Photo upload failed', e instanceof Error ? e.message : 'Try again.');
+      console.log('[customer-profile] Photo upload failed full error:', e);
+      Alert.alert('Photo upload failed', describeError(e));
     } finally {
       setBusy(false);
     }
