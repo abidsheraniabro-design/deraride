@@ -24,6 +24,9 @@ jobs:
         run: |
           echo "EXPO_PUBLIC_SUPABASE_URL present: $([ -n "$EXPO_PUBLIC_SUPABASE_URL" ] && echo yes || echo no)"
           echo "EXPO_PUBLIC_SUPABASE_ANON_KEY present: $([ -n "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ] && echo yes || echo no)"
+          echo "EXPO_PUBLIC_OSRM_URL: $EXPO_PUBLIC_OSRM_URL"
+          echo "EXPO_PUBLIC_NOMINATIM_URL: $EXPO_PUBLIC_NOMINATIM_URL"
+          echo "EXPO_PUBLIC_APP_SCHEME: $EXPO_PUBLIC_APP_SCHEME"
           echo "OAuth redirect: ${EXPO_PUBLIC_AUTH_REDIRECT:-deraride:// (default from scheme)}"
       - uses: pnpm/action-setup@v4
         with: { version: 12 }
@@ -32,15 +35,49 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/setup-java@v4
         with: { distribution: zulu, java-version: 17 }
-      - run: CI=1 pnpm exec expo prebuild --platform android
+      - name: Generate the native Android project (public env is read here)
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_OSRM_URL: https://router.project-osrm.org
+          EXPO_PUBLIC_NOMINATIM_URL: https://nominatim.openstreetmap.org
+          EXPO_PUBLIC_APP_SCHEME: deraride
+        run: CI=1 pnpm exec expo prebuild --platform android
       - name: Generate keystore used by the release signing config
         run: keytool -genkeypair -v -keystore android/app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
       - name: Build standalone release APK with embedded JavaScript bundle
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_OSRM_URL: https://router.project-osrm.org
+          EXPO_PUBLIC_NOMINATIM_URL: https://nominatim.openstreetmap.org
+          EXPO_PUBLIC_APP_SCHEME: deraride
         run: cd android && ./gradlew assembleRelease
-      - name: Verify the Supabase config really is inside the shipped bundle
+      - name: Verify the release APK embeds the env, chat and resize mode
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
-          unzip -p android/app/build/outputs/apk/release/app-release.apk assets/index.android.bundle > "$RUNNER_TEMP/index.android.bundle"
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          EXPECTED_VERSION=$(node -p "require('./app.json').expo.version")
+          VERSION_NAME=$("$AAPT2" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+          test "$VERSION_NAME" = "$EXPECTED_VERSION" || { echo "::error::APK versionName $VERSION_NAME does not match app.json $EXPECTED_VERSION"; exit 1; }
+
+          unzip -p "$APK" assets/index.android.bundle > "$RUNNER_TEMP/index.android.bundle"
           grep -qF "$EXPO_PUBLIC_SUPABASE_URL" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Supabase URL"; exit 1; }
-          echo "Bundle contains $EXPO_PUBLIC_SUPABASE_URL"
+          grep -qF "$EXPO_PUBLIC_SUPABASE_ANON_KEY" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Supabase anon key"; exit 1; }
+          grep -qF "https://router.project-osrm.org" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the OSRM URL"; exit 1; }
+          grep -qF "https://nominatim.openstreetmap.org" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Nominatim URL"; exit 1; }
+          grep -qF "ride-chat-" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ride chat screen"; exit 1; }
+          grep -qF "exchangeCodeForSession" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the OAuth code exchange"; exit 1; }
+
+          MANIFEST=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$APK")
+          echo "$MANIFEST" | grep -qF "windowSoftInputMode" || { echo "::error::Manifest has no windowSoftInputMode"; exit 1; }
+          echo "$MANIFEST" | grep -qF "0x00000010" || { echo "::error::Manifest does not use adjustResize (0x10)"; exit 1; }
+          echo "$MANIFEST" | grep -qE 'scheme.*="deraride"' || { echo "::error::Manifest has no deraride deep-link scheme"; exit 1; }
+
+          echo "APK verified: versionName=$VERSION_NAME, bundle has Supabase URL+anon key, OSRM, Nominatim, ride-chat, OAuth exchange, adjustResize, deraride scheme"
       - uses: actions/upload-artifact@v4
         with: { name: deraride-release-apk, path: android/app/build/outputs/apk/release/*.apk }

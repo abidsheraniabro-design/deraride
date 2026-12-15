@@ -51,6 +51,7 @@ The repository contains the real end-to-end paths for OAuth, role selection, pro
 - The app runs on the legacy React Native architecture (`newArchEnabled: false` in `app.json`) because the release build was unstable with the New Architecture on RN 0.81.
 - The map is HTML/Leaflet inside a WebView, so a missing Google Maps key cannot crash the app.
 - Google sign-in runs one browser session at a time: a pending flow is reused instead of opening a second consent screen, and the redirect URL is parsed once before the session is stored.
+- Ride chat (customer and driver) uses one shared screen: message bubbles with HH:mm timestamps, realtime inserts, auto-scroll, and a resizing keyboard via `softwareKeyboardLayoutMode: "resize"` plus `KeyboardAvoidingView` and safe-area bottom padding.
 
 ### Sign-in does nothing, or the redirect fails
 
