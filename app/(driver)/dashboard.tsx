@@ -7,54 +7,171 @@ import { setDriverLive } from '@/lib/realtime';
 import { useAuthStore } from '@/store/authStore';
 import type { Ride } from '@/store/rideStore';
 
+function rideTime(ride: Ride) {
+  const value = new Date(ride.created_at).getTime();
+  return Number.isFinite(value) ? value : 0;
+}
+
+/** Keep only the newest pending ride per customer, newest customers first. */
+function latestPerCustomer(list: Ride[]): Ride[] {
+  const newest = new Map<string, Ride>();
+  for (const ride of list) {
+    const existing = newest.get(ride.customer_id);
+    if (!existing || rideTime(ride) >= rideTime(existing)) newest.set(ride.customer_id, ride);
+  }
+  return [...newest.values()].sort((a, b) => rideTime(b) - rideTime(a));
+}
+
 export default function Dashboard() {
   const user = useAuthStore(s => s.session?.user);
   const [online, setOnline] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [rides, setRides] = useState<Ride[]>([]);
-  const [incoming, setIncoming] = useState<Ride | null>(null);
+  const [incoming, setIncomingState] = useState<Ride | null>(null);
   const [accepting, setAccepting] = useState(false);
   const seenRideIds = useRef(new Set<string>());
+  const incomingRef = useRef<Ride | null>(null);
+  const latestByCustomer = useRef(new Map<string, Ride>());
+  const realtimeSeq = useRef(0);
 
-  const addRide = useCallback((ride: Ride, showPopup: boolean) => {
-    setRides(current => current.some(item => item.id === ride.id) ? current : [ride, ...current]);
-    if (showPopup && !seenRideIds.current.has(ride.id)) {
-      seenRideIds.current.add(ride.id);
-      setIncoming(ride);
-    }
+  const setIncoming = useCallback((ride: Ride | null) => {
+    incomingRef.current = ride;
+    setIncomingState(ride);
   }, []);
+
+  const applyPendingRide = useCallback(
+    (ride: Ride, showPopup: boolean) => {
+      realtimeSeq.current += 1;
+      const existing = latestByCustomer.current.get(ride.customer_id);
+      if (existing && existing.id !== ride.id && rideTime(existing) > rideTime(ride)) {
+        return; // stale event for an older pending ride of this customer
+      }
+      latestByCustomer.current.set(ride.customer_id, ride);
+      setRides(current => {
+        const rest = current.filter(
+          item => item.id !== ride.id && item.customer_id !== ride.customer_id,
+        );
+        return [ride, ...rest].sort((a, b) => rideTime(b) - rideTime(a));
+      });
+
+      const shown = incomingRef.current;
+      if (shown?.id === ride.id) {
+        setIncoming(ride);
+        return;
+      }
+      if (shown && shown.customer_id === ride.customer_id) {
+        // The popup's ride was replaced by a newer pending ride for the same customer.
+        if (rideTime(ride) >= rideTime(shown)) {
+          seenRideIds.current.add(ride.id);
+          setIncoming(ride);
+        } else {
+          setIncoming(null);
+        }
+        return;
+      }
+      if (showPopup && !seenRideIds.current.has(ride.id)) {
+        seenRideIds.current.add(ride.id);
+        setIncoming(ride);
+      }
+    },
+    [setIncoming],
+  );
+
+  const removePendingRide = useCallback(
+    (rideId: string) => {
+      realtimeSeq.current += 1;
+      for (const [customerId, ride] of latestByCustomer.current) {
+        if (ride.id === rideId) latestByCustomer.current.delete(customerId);
+      }
+      setRides(current => current.filter(item => item.id !== rideId));
+      if (incomingRef.current?.id === rideId) setIncoming(null);
+    },
+    [setIncoming],
+  );
 
   useEffect(() => {
     if (!user) return;
     let mounted = true;
-    const channel = supabase.channel(`driver-pending-${user.id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'rides', filter: 'status=eq.pending' }, payload => {
-        if (mounted) addRide(payload.new as Ride, true);
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rides' }, payload => {
-        const ride = payload.new as Ride;
-        if (ride.status !== 'pending') {
-          setRides(current => current.filter(item => item.id !== ride.id));
-          setIncoming(current => current?.id === ride.id ? null : current);
-        }
-      })
+    const channel = supabase
+      .channel(`driver-pending-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'rides', filter: 'status=eq.pending' },
+        payload => {
+          if (!mounted) return;
+          const ride = payload.new as Ride;
+          if (ride.status === 'pending') applyPendingRide(ride, true);
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'rides' },
+        payload => {
+          if (!mounted) return;
+          const ride = payload.new as Ride;
+          if (ride.status === 'pending') {
+            applyPendingRide(ride, false);
+          } else {
+            // Accepted, cancelled or otherwise closed: dismiss the popup
+            // immediately if it is the ride currently being shown.
+            removePendingRide(ride.id);
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'rides' },
+        payload => {
+          if (!mounted) return;
+          const oldRide = payload.old as Partial<Ride>;
+          if (oldRide?.id) removePendingRide(oldRide.id);
+        },
+      )
       .subscribe();
 
     void (async () => {
-      const [{ data: profile, error: profileError }, { data: pending, error: ridesError }] = await Promise.all([
-        supabase.from('driver_profiles').select('is_online').eq('user_id', user.id).maybeSingle(),
-        supabase.from('rides').select('*').eq('status', 'pending').order('created_at', { ascending: false }),
-      ]);
+      const [{ data: profile, error: profileError }, { data: pending, error: ridesError }] =
+        await Promise.all([
+          supabase.from('driver_profiles').select('is_online').eq('user_id', user.id).maybeSingle(),
+          supabase.from('rides').select('*').eq('status', 'pending').order('created_at', { ascending: false }),
+        ]);
       if (!mounted) return;
       if (profileError) Alert.alert('Driver profile unavailable', profileError.message);
       setOnline(Boolean(profile?.is_online));
       if (ridesError) Alert.alert('Requests unavailable', ridesError.message);
-      for (const ride of (pending || []) as Ride[]) addRide(ride, false);
+      const latest = latestPerCustomer((pending || []) as Ride[]);
+      latestByCustomer.current = new Map(latest.map(ride => [ride.customer_id, ride]));
+      setRides(latest);
       setLoading(false);
     })();
-    return () => { mounted = false; void supabase.removeChannel(channel); };
-  }, [user, addRide]);
+
+    // RLS hides cancelled pending rides from other users, so realtime UPDATE
+    // events may not be delivered when a customer cancels. Polling reconciles
+    // the list and dismisses a cancelled popup even without the event.
+    const poll = setInterval(() => {
+      const seqAtStart = realtimeSeq.current;
+      void supabase
+        .from('rides')
+        .select('*')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false })
+        .then(({ data, error }) => {
+          if (!mounted || error || seqAtStart !== realtimeSeq.current) return;
+          const fresh = latestPerCustomer((data || []) as Ride[]);
+          latestByCustomer.current = new Map(fresh.map(ride => [ride.customer_id, ride]));
+          setRides(fresh);
+          const shown = incomingRef.current;
+          if (shown && !fresh.some(ride => ride.id === shown.id)) setIncoming(null);
+        });
+    }, 4000);
+
+    return () => {
+      mounted = false;
+      clearInterval(poll);
+      void supabase.removeChannel(channel);
+    };
+  }, [user, applyPendingRide, removePendingRide, setIncoming]);
 
   useEffect(() => {
     if (!user || !online) return;
@@ -100,12 +217,11 @@ export default function Dashboard() {
     setAccepting(false);
     if (error) { Alert.alert('Could not accept ride', error.message); return; }
     setIncoming(null);
+    removePendingRide(ride.id);
     if (!data) {
-      setRides(current => current.filter(item => item.id !== ride.id));
       Alert.alert('Request no longer available', 'Another driver may have accepted it.');
       return;
     }
-    setRides(current => current.filter(item => item.id !== ride.id));
     router.push(`/(driver)/ride/${ride.id}`);
   }
 

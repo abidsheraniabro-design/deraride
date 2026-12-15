@@ -1,6 +1,6 @@
 {
   "name": "deraride",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -19,6 +19,7 @@
     "expo-audio": "~1.1.1",
     "expo-auth-session": "^7.0.0",
     "expo-file-system": "^19.0.0",
+    "expo-image-manipulator": "~14.0.8",
     "expo-image-picker": "^17.0.0",
     "expo-location": "^19.0.0",
     "expo-notifications": "^0.32.0",

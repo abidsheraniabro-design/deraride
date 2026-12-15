@@ -21,13 +21,21 @@ export default function Home() {
   const [fare, setFare] = useState<number | null>(null);
   const [routing, setRouting] = useState(false);
   const [booking, setBooking] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
   const [searching, setSearching] = useState(false);
   const mounted = useRef(true);
+  const BOOK_COOLDOWN_SECONDS = 12;
 
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown(value => Math.max(0, value - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
 
   const loadLocation = useCallback(async () => {
     setLocationError('');
@@ -111,23 +119,49 @@ export default function Home() {
   }
 
   async function book() {
-    if (!pickup || !drop || !user || fare === null || distanceKm === null || booking || routing) return;
+    if (!pickup || !drop || !user || fare === null || distanceKm === null || booking || routing || cooldown > 0) return;
     setBooking(true);
-    const { data, error } = await supabase.from('rides').insert({
-      customer_id: user.id,
-      pickup_lat: pickup.latitude,
-      pickup_lng: pickup.longitude,
-      pickup_address: pickupAddress,
-      drop_lat: drop.latitude,
-      drop_lng: drop.longitude,
-      drop_address: dropAddress,
-      distance_km: distanceKm,
-      fare,
-    }).select().single();
-    if (!mounted.current) return;
-    setBooking(false);
-    if (error) { Alert.alert('Booking failed', error.message); return; }
-    router.push(`/(customer)/ride/${data.id}`);
+    try {
+      // book_ride enforces one pending ride per customer atomically and
+      // returns the created ride (as an object or a single-row array).
+      const { data, error } = await supabase.rpc('book_ride', {
+        p_pickup_lat: pickup.latitude,
+        p_pickup_lng: pickup.longitude,
+        p_pickup_address: pickupAddress,
+        p_drop_lat: drop.latitude,
+        p_drop_lng: drop.longitude,
+        p_drop_address: dropAddress,
+        p_distance_km: distanceKm,
+        p_fare: fare,
+      });
+      if (!mounted.current) return;
+      if (error) {
+        const duplicate = /one_pending_ride_per_customer|duplicate key|already have a pending ride/i.test(error.message);
+        Alert.alert(
+          'Booking failed',
+          duplicate
+            ? 'You already have a pending ride. Wait for a driver or cancel it before booking again.'
+            : error.message,
+        );
+        return;
+      }
+      const ride = Array.isArray(data) ? data[0] : data;
+      const rideId = ride && typeof ride === 'object' ? (ride as { id?: string }).id : undefined;
+      if (!rideId) {
+        Alert.alert('Booking failed', 'No ride was returned. Please try again.');
+        return;
+      }
+      router.push(`/(customer)/ride/${rideId}`);
+    } catch (error) {
+      if (mounted.current) {
+        Alert.alert('Booking failed', error instanceof Error ? error.message : 'Please try again.');
+      }
+    } finally {
+      if (mounted.current) {
+        setBooking(false);
+        setCooldown(BOOK_COOLDOWN_SECONDS);
+      }
+    }
   }
 
   return <View style={{ flex: 1 }}>
@@ -162,11 +196,13 @@ export default function Home() {
       </Pressable>)}
       {fare !== null && <Text style={{ fontSize: 18, fontWeight: '700' }}>Estimated fare: PKR {fare.toFixed(0)} · {distanceKm?.toFixed(1)} km</Text>}
       <Pressable
-        disabled={!pickup || !drop || fare === null || booking || routing}
-        onPress={book}
-        style={{ backgroundColor: '#1f8a70', padding: 15, borderRadius: 10, opacity: !pickup || !drop || fare === null || booking || routing ? .5 : 1 }}
+        disabled={!pickup || !drop || fare === null || booking || routing || cooldown > 0}
+        onPress={() => void book()}
+        style={{ backgroundColor: '#1f8a70', padding: 15, borderRadius: 10, opacity: !pickup || !drop || fare === null || booking || routing || cooldown > 0 ? .5 : 1 }}
       >
-        <Text style={{ textAlign: 'center', color: 'white', fontWeight: '700' }}>{booking ? 'Booking…' : routing ? 'Calculating route…' : 'Book Ride'}</Text>
+        <Text style={{ textAlign: 'center', color: 'white', fontWeight: '700' }}>
+          {booking ? 'Booking…' : routing ? 'Calculating route…' : cooldown > 0 ? `Please wait ${cooldown}s` : 'Book Ride'}
+        </Text>
       </Pressable>
     </View>
   </View>;

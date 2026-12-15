@@ -15,11 +15,14 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  AudioQuality,
+  IOSOutputFormat,
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
   useAudioRecorderState,
+  type RecordingOptions,
 } from 'expo-audio';
 import { ChatBubble } from './ChatBubble';
 import { VoiceBubble } from './VoiceBubble';
@@ -37,12 +40,57 @@ type Message = {
 };
 
 const HEADER_BAR_HEIGHT = 56;
+const MAX_VOICE_SECONDS = 20;
+const MAX_VOICE_MS = MAX_VOICE_SECONDS * 1000;
+
+// Low-bitrate mono AAC in an M4A container (48 kbps, ~120 KB for 20s max).
+const VOICE_RECORDING_OPTIONS: RecordingOptions = {
+  ...RecordingPresets.HIGH_QUALITY,
+  extension: '.m4a',
+  sampleRate: 44100,
+  numberOfChannels: 1,
+  bitRate: 48000,
+  android: {
+    ...RecordingPresets.HIGH_QUALITY.android,
+    extension: '.m4a',
+    outputFormat: 'mpeg4',
+    audioEncoder: 'aac',
+  },
+  ios: {
+    ...RecordingPresets.HIGH_QUALITY.ios,
+    extension: '.m4a',
+    outputFormat: IOSOutputFormat.MPEG4AAC,
+    audioQuality: AudioQuality.MEDIUM,
+  },
+  web: {
+    ...RecordingPresets.HIGH_QUALITY.web,
+    mimeType: 'audio/mp4',
+    bitsPerSecond: 48000,
+  },
+};
 
 function formatDuration(seconds: number) {
   const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-  const minutes = Math.floor(safe / 60);
-  const rest = Math.floor(safe % 60);
+  const clamped = Math.min(safe, MAX_VOICE_SECONDS);
+  const minutes = Math.floor(clamped / 60);
+  const rest = Math.floor(clamped % 60);
   return `${minutes}:${String(rest).padStart(2, '0')}`;
+}
+
+function uuidV4() {
+  const bytes = new Uint8Array(16);
+  const cryptoApi = (globalThis as {
+    crypto?: { getRandomValues?: (array: Uint8Array) => Uint8Array };
+  }).crypto;
+  if (cryptoApi?.getRandomValues) {
+    cryptoApi.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; title?: string }) {
@@ -58,8 +106,12 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [uploadingVoice, setUploadingVoice] = useState(false);
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(recorder, 200);
+  const recordingRef = useRef(false);
+  const finishingRef = useRef(false);
+  const autoStopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopRecordingRef = useRef<(mode: 'send' | 'cancel') => Promise<void>>(async () => {});
 
   const listRef = useRef<FlatList<Message>>(null);
   // Only follow new messages when the reader is already at the bottom, so
@@ -160,8 +212,20 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
     return error instanceof Error ? error.message : JSON.stringify(error);
   }
 
+  useEffect(() => {
+    if (recording && recorderState.durationMillis >= MAX_VOICE_MS) {
+      void stopRecordingRef.current('send');
+    }
+  }, [recording, recorderState.durationMillis]);
+
+  useEffect(() => {
+    return () => {
+      if (autoStopTimer.current) clearTimeout(autoStopTimer.current);
+    };
+  }, []);
+
   async function startRecording() {
-    if (recording || uploadingVoice || sending) return;
+    if (recording || recordingRef.current || uploadingVoice || sending) return;
     setSendError('');
     Keyboard.dismiss();
     try {
@@ -172,23 +236,36 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
       }
       await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
       await recorder.prepareToRecordAsync();
+      finishingRef.current = false;
       recorder.record();
+      recordingRef.current = true;
       setRecording(true);
+      if (autoStopTimer.current) clearTimeout(autoStopTimer.current);
+      autoStopTimer.current = setTimeout(() => {
+        void stopRecordingRef.current('send');
+      }, MAX_VOICE_MS);
     } catch (error) {
+      recordingRef.current = false;
       setSendError(`Could not start recording: ${errorText(error)}`);
     }
   }
 
   async function stopRecording(mode: 'send' | 'cancel') {
-    if (!recording) return;
+    if (!recordingRef.current || finishingRef.current) return;
+    finishingRef.current = true;
+    recordingRef.current = false;
+    if (autoStopTimer.current) {
+      clearTimeout(autoStopTimer.current);
+      autoStopTimer.current = null;
+    }
     setRecording(false);
     try {
-      const durationMillis = recorderState.durationMillis;
+      const durationMillis = Math.min(recorderState.durationMillis, MAX_VOICE_MS);
       await recorder.stop();
       const uri = recorder.uri;
       if (mode === 'cancel') return;
       if (!uri) throw new Error('The recording produced no audio file.');
-      const seconds = durationMillis / 1000;
+      const seconds = Math.min(durationMillis / 1000, MAX_VOICE_SECONDS);
       if (seconds < 0.5) {
         setSendError('Voice message too short — hold the mic a little longer.');
         return;
@@ -198,8 +275,10 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
       setSendError(`Could not finish the recording: ${errorText(error)}`);
     } finally {
       void setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
+      finishingRef.current = false;
     }
   }
+  stopRecordingRef.current = stopRecording;
 
   async function uploadVoice(uri: string, seconds: number) {
     if (!user) return;
@@ -207,7 +286,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
     setSendError('');
     try {
       const blob = await (await fetch(uri)).blob();
-      const path = `${rideId}/${user.id}/${Date.now()}.m4a`;
+      const path = `${rideId}/${uuidV4()}.m4a`;
       const { error: uploadError } = await supabase.storage
         .from('chat-voice')
         .upload(path, blob, { contentType: 'audio/mp4', upsert: false });
@@ -332,6 +411,20 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
             }}
           />
         )}
+
+        <View
+          style={{
+            paddingHorizontal: 16,
+            paddingVertical: 5,
+            backgroundColor: '#eef2f6',
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: '#d1d5db',
+          }}
+        >
+          <Text style={{ color: '#64748b', fontSize: 11, textAlign: 'center' }}>
+            Chats are automatically deleted 7 days after the ride ends.
+          </Text>
+        </View>
 
         {Boolean(loadError) && (
           <Text style={{ color: '#b91c1c', paddingHorizontal: 16, paddingBottom: 6, fontSize: 13 }}>

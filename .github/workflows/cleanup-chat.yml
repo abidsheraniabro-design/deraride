@@ -1,0 +1,35 @@
+name: Cleanup expired chats and driver locations
+on:
+  schedule:
+    # Daily at 02:15 UTC.
+    - cron: '15 2 * * *'
+  workflow_dispatch:
+concurrency:
+  group: cleanup-expired-chats
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail early when cleanup secrets are missing
+        env:
+          SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          test -n "$SUPABASE_URL" || { echo "::error::EXPO_PUBLIC_SUPABASE_URL secret is not set"; exit 1; }
+          test -n "$SUPABASE_SERVICE_ROLE_KEY" || { echo "::error::SUPABASE_SERVICE_ROLE_KEY secret is not set"; exit 1; }
+      - uses: pnpm/action-setup@v4
+        with: { version: 12 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Delete chats 7 days after ride end, orphaned voice files and stale driver locations
+        env:
+          SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CHAT_RETENTION_DAYS: '7'
+          DRIVER_STALE_MINUTES: '15'
+        run: node scripts/cleanup-chat.mjs
