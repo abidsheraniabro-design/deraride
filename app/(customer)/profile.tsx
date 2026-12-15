@@ -1,71 +1,128 @@
 import { useState } from 'react';
-import { Alert, Image, Pressable, Text, TextInput, View } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
+import { Alert, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { signOut } from '@/lib/auth';
-import { uploadCompressedImage } from '@/lib/images';
-import { describeError } from '@/lib/network';
+import { compressImageFile, readCompressedBase64, uploadBase64Image } from '@/lib/images';
+import { describeError, withRetry } from '@/lib/network';
+import { choosePhotoSource, pickPhoto } from '@/lib/photoPicker';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
+
+type FailureStage =
+  | 'Picking photo failed'
+  | 'Compressing photo failed'
+  | 'Reading base64 failed'
+  | 'Photo upload failed'
+  | 'Profile save failed';
 
 export default function Profile() {
   const profile = useAuthStore(s => s.profile);
   const [phone, setPhone] = useState(profile?.phone || '');
   const [avatar, setAvatar] = useState(profile?.avatar_url || '');
   const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
 
-  async function choosePhoto() {
-    if (!profile) return;
-    let asset: ImagePicker.ImagePickerAsset;
+  function reportFailure(label: FailureStage, error: unknown) {
+    const detail = describeError(error);
+    console.log(`[customer-profile] ${label} full error:`, error);
+    setErrorMessage(`${label}: ${detail}`);
+    setStage('');
+    Alert.alert(label, detail);
+  }
+
+  function choosePhoto() {
+    if (!profile || busy) return;
+    setErrorMessage('');
+    choosePhotoSource(source => {
+      void (async () => {
+        let photo;
+        try {
+          photo = await pickPhoto(source);
+          if (!photo) return;
+          console.log('[customer-profile] Photo picked', {
+            source,
+            width: photo.width,
+            height: photo.height,
+            hasBase64: Boolean(photo.base64),
+          });
+        } catch (error) {
+          reportFailure('Picking photo failed', error);
+          return;
+        }
+
+        setBusy(true);
+        try {
+          let compressed;
+          try {
+            setStage('Compressing photo…');
+            compressed = await compressImageFile(photo.uri, photo.width, photo.height);
+            console.log('[customer-profile] Compression ok', {
+              width: compressed.width,
+              height: compressed.height,
+              bytes: compressed.size,
+            });
+          } catch (error) {
+            reportFailure('Compressing photo failed', error);
+            return;
+          }
+
+          let base64 = '';
+          try {
+            setStage('Reading photo data…');
+            base64 = await readCompressedBase64(compressed.uri);
+            console.log('[customer-profile] Base64 read ok', { length: base64.length });
+          } catch (error) {
+            reportFailure('Reading base64 failed', error);
+            return;
+          }
+
+          let url = '';
+          try {
+            setStage('Uploading photo…');
+            url = await uploadBase64Image('avatars', `${profile.id}/avatar.jpg`, base64);
+            console.log('[customer-profile] Photo upload ok', { url });
+          } catch (error) {
+            reportFailure('Photo upload failed', error);
+            return;
+          }
+
+          setAvatar(url);
+          setStage('');
+        } finally {
+          setBusy(false);
+        }
+      })();
+    });
+  }
+
+  async function save() {
+    if (!profile || busy) return;
+    setBusy(true);
+    setErrorMessage('');
+    setStage('Saving profile…');
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 1,
-        base64: true,
+      await withRetry('Profile save', async () => {
+        const { error } = await supabase
+          .from('profiles')
+          .update({ phone, avatar_url: avatar || null })
+          .eq('id', profile.id);
+        if (error) throw error;
+        return true;
       });
-      if (result.canceled) return;
-      asset = result.assets[0];
-    } catch (e) {
-      console.log('[customer-profile] Picking photo failed full error:', e);
-      Alert.alert('Picking photo failed', describeError(e));
-      return;
-    }
-    try {
-      setBusy(true);
-      // Fixed key + upsert: a new avatar replaces the old file in storage.
-      const url = await uploadCompressedImage(
-        'avatars',
-        `${profile.id}/avatar.jpg`,
-        asset.uri,
-        asset.width ?? 0,
-        asset.height ?? 0,
-      );
-      setAvatar(url);
-    } catch (e) {
-      console.log('[customer-profile] Photo upload failed full error:', e);
-      Alert.alert('Photo upload failed', describeError(e));
+      console.log('[customer-profile] Profile save ok', { phone, hasAvatar: Boolean(avatar) });
+      await useAuthStore.getState().refresh();
+      setStage('');
+      Alert.alert('Saved', 'Your profile was updated.');
+    } catch (error) {
+      reportFailure('Profile save failed', error);
     } finally {
       setBusy(false);
     }
   }
 
-  async function save() {
-    if (!profile) return;
-    setBusy(true);
-    const { error } = await supabase
-      .from('profiles')
-      .update({ phone, avatar_url: avatar || null })
-      .eq('id', profile.id);
-    setBusy(false);
-    if (error) Alert.alert('Could not save profile', error.message);
-    else {
-      await useAuthStore.getState().refresh();
-      Alert.alert('Saved', 'Your profile was updated.');
-    }
-  }
-
   return (
-    <View style={{ flex: 1, padding: 20, gap: 12 }}>
+    <ScrollView contentContainerStyle={{ padding: 20, gap: 12 }}>
       <Text style={{ fontSize: 28, fontWeight: '800' }}>Profile</Text>
       {avatar ? (
         <Image source={{ uri: avatar }} style={{ width: 96, height: 96, borderRadius: 48 }} />
@@ -75,10 +132,30 @@ export default function Profile() {
       <Pressable
         onPress={choosePhoto}
         disabled={busy}
-        style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9 }}
+        style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9, opacity: busy ? 0.7 : 1 }}
       >
-        <Text>{busy ? 'Compressing…' : 'Choose profile photo'}</Text>
+        <Text>
+          {busy && stage ? stage : avatar ? 'Change Profile Photo' : 'Add Profile Photo'}
+        </Text>
       </Pressable>
+      {Boolean(errorMessage) && (
+        <View
+          style={{
+            padding: 12,
+            borderRadius: 9,
+            backgroundColor: '#fee2e2',
+            borderWidth: 1,
+            borderColor: '#fecaca',
+          }}
+        >
+          <Text style={{ color: '#991b1b', fontWeight: '700', marginBottom: 4 }}>
+            Photo / profile update failed
+          </Text>
+          <Text selectable style={{ color: '#991b1b' }}>
+            {errorMessage}
+          </Text>
+        </View>
+      )}
       <TextInput
         value={phone}
         onChangeText={setPhone}
@@ -87,11 +164,13 @@ export default function Profile() {
         style={{ borderWidth: 1, borderColor: '#cbd5e1', padding: 12, borderRadius: 9 }}
       />
       <Pressable
-        onPress={save}
+        onPress={() => void save()}
         disabled={busy}
-        style={{ padding: 14, backgroundColor: '#1f8a70', borderRadius: 9 }}
+        style={{ padding: 14, backgroundColor: '#1f8a70', borderRadius: 9, opacity: busy ? 0.7 : 1 }}
       >
-        <Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>Save profile</Text>
+        <Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>
+          {busy && stage === 'Saving profile…' ? 'Saving profile…' : 'Save profile'}
+        </Text>
       </Pressable>
       <Pressable
         onPress={async () => {
@@ -102,6 +181,6 @@ export default function Profile() {
       >
         <Text style={{ color: 'white', textAlign: 'center' }}>Sign out</Text>
       </Pressable>
-    </View>
+    </ScrollView>
   );
 }

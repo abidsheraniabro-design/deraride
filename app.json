@@ -36,6 +36,13 @@
         {
           "microphonePermission": "Dera Ride uses the microphone to record voice messages in ride chat."
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Dera Ride needs access to your photos so you can choose a car or profile photo.",
+          "cameraPermission": "Dera Ride uses the camera so you can take a car or profile photo."
+        }
       ]
     ],
     "android": {
@@ -51,6 +58,7 @@
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
+        "CAMERA",
         "INTERNET",
         "POST_NOTIFICATIONS",
         "RECORD_AUDIO"

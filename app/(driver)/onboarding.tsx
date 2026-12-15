@@ -1,22 +1,21 @@
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { supabase } from '@/lib/supabase';
-import { compressImageToBase64, uploadBase64Image } from '@/lib/images';
+import {
+  compressImageFile,
+  readCompressedBase64,
+  uploadBase64Image,
+  type CompressedPhoto,
+} from '@/lib/images';
 import { describeError, withRetry } from '@/lib/network';
+import { choosePhotoSource, pickPhoto, type PickedPhoto } from '@/lib/photoPicker';
 import { useAuthStore } from '@/store/authStore';
-
-type PickedImage = {
-  uri: string;
-  width: number;
-  height: number;
-  base64?: string;
-};
 
 type FailureStage =
   | 'Picking photo failed'
-  | 'Base64 read failed'
+  | 'Compressing photo failed'
+  | 'Reading base64 failed'
   | 'Photo upload failed'
   | 'Profile save failed';
 
@@ -29,8 +28,8 @@ export default function Onboarding() {
     car_color: '',
     number_plate: '',
   });
-  const [car, setCar] = useState<PickedImage | null>(null);
-  const [avatar, setAvatar] = useState<PickedImage | null>(null);
+  const [car, setCar] = useState<PickedPhoto | null>(null);
+  const [avatar, setAvatar] = useState<PickedPhoto | null>(null);
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -44,32 +43,26 @@ export default function Onboarding() {
     Alert.alert(label, detail);
   }
 
-  const pick = async (set: (image: PickedImage) => void, label: string) => {
+  const pick = (set: (image: PickedPhoto) => void, label: string) => {
     setErrorMessage('');
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 1,
-        base64: true,
-      });
-      if (!result.canceled && result.assets[0]) {
-        const asset = result.assets[0];
-        console.log(`[driver-onboarding] ${label} picked`, {
-          uri: asset.uri,
-          width: asset.width,
-          height: asset.height,
-          hasBase64: Boolean(asset.base64),
-        });
-        set({
-          uri: asset.uri,
-          width: asset.width ?? 0,
-          height: asset.height ?? 0,
-          base64: asset.base64 ?? undefined,
-        });
-      }
-    } catch (error) {
-      reportFailure('Picking photo failed', error);
-    }
+    choosePhotoSource(source => {
+      void (async () => {
+        try {
+          const photo = await pickPhoto(source);
+          if (!photo) return;
+          console.log(`[driver-onboarding] ${label} picked`, {
+            source,
+            uri: photo.uri,
+            width: photo.width,
+            height: photo.height,
+            hasBase64: Boolean(photo.base64),
+          });
+          set(photo);
+        } catch (error) {
+          reportFailure('Picking photo failed', error);
+        }
+      })();
+    });
   };
 
   async function save() {
@@ -80,23 +73,41 @@ export default function Onboarding() {
     setBusy(true);
     setErrorMessage('');
     try {
+      let carCompressed: CompressedPhoto;
+      let avatarCompressed: CompressedPhoto;
+      try {
+        setStage('Compressing photos…');
+        [carCompressed, avatarCompressed] = await Promise.all([
+          compressImageFile(car.uri, car.width, car.height),
+          compressImageFile(avatar.uri, avatar.width, avatar.height),
+        ]);
+        console.log('[driver-onboarding] Compression ok', {
+          car: { width: carCompressed.width, height: carCompressed.height, bytes: carCompressed.size },
+          avatar: {
+            width: avatarCompressed.width,
+            height: avatarCompressed.height,
+            bytes: avatarCompressed.size,
+          },
+        });
+      } catch (error) {
+        reportFailure('Compressing photo failed', error);
+        return;
+      }
+
       let carBase64 = '';
       let avatarBase64 = '';
       try {
-        setStage('Reading and compressing photos…');
+        setStage('Reading photo data…');
         [carBase64, avatarBase64] = await Promise.all([
-          compressImageToBase64(car.uri, car.width, car.height),
-          compressImageToBase64(avatar.uri, avatar.width, avatar.height),
+          readCompressedBase64(carCompressed.uri),
+          readCompressedBase64(avatarCompressed.uri),
         ]);
-        if (!carBase64 || !avatarBase64) {
-          throw new Error('Photo compression returned empty base64 data.');
-        }
         console.log('[driver-onboarding] Base64 read ok', {
           carBase64Length: carBase64.length,
           avatarBase64Length: avatarBase64.length,
         });
       } catch (error) {
-        reportFailure('Base64 read failed', error);
+        reportFailure('Reading base64 failed', error);
         return;
       }
 
@@ -105,7 +116,7 @@ export default function Onboarding() {
       try {
         setStage('Uploading photos…');
         // ArrayBuffer uploads (decode(base64)) overwrite fixed keys and avoid
-        // FormData/Blob request bodies that fail on some Android release builds.
+        // FormData/Blob/URI request bodies on Android release builds.
         [carPhotoUrl, avatarUrl] = await Promise.all([
           uploadBase64Image('car-photos', `${user.id}/car.jpg`, carBase64),
           uploadBase64Image('avatars', `${user.id}/avatar.jpg`, avatarBase64),
@@ -168,16 +179,38 @@ export default function Onboarding() {
           style={{ borderWidth: 1, borderColor: '#cbd5e1', padding: 12, borderRadius: 9 }}
         />
       ))}
-      <Pressable onPress={() => void pick(setCar, 'Car photo')} style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9 }}>
-        <Text>{car ? 'Car photo selected' : 'Choose car photo (required)'}</Text>
+      <Pressable
+        onPress={() => pick(setCar, 'Car photo')}
+        style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9 }}
+      >
+        <Text>{car ? 'Change Car Photo' : 'Add Car Photo'} (required)</Text>
       </Pressable>
-      <Pressable onPress={() => void pick(setAvatar, 'Driver photo')} style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9 }}>
-        <Text>{avatar ? 'Driver photo selected' : 'Choose driver photo (required)'}</Text>
+      <Text style={{ color: '#64748b' }}>{car ? 'Car photo selected' : 'No car photo selected'}</Text>
+      <Pressable
+        onPress={() => pick(setAvatar, 'Profile photo')}
+        style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9 }}
+      >
+        <Text>{avatar ? 'Change Profile Photo' : 'Add Profile Photo'} (required)</Text>
       </Pressable>
+      <Text style={{ color: '#64748b' }}>
+        {avatar ? 'Profile photo selected' : 'No profile photo selected'}
+      </Text>
       {Boolean(errorMessage) && (
-        <View style={{ padding: 12, borderRadius: 9, backgroundColor: '#fee2e2', borderWidth: 1, borderColor: '#fecaca' }}>
-          <Text style={{ color: '#991b1b', fontWeight: '700', marginBottom: 4 }}>Could not save driver profile</Text>
-          <Text selectable style={{ color: '#991b1b' }}>{errorMessage}</Text>
+        <View
+          style={{
+            padding: 12,
+            borderRadius: 9,
+            backgroundColor: '#fee2e2',
+            borderWidth: 1,
+            borderColor: '#fecaca',
+          }}
+        >
+          <Text style={{ color: '#991b1b', fontWeight: '700', marginBottom: 4 }}>
+            Could not save driver profile
+          </Text>
+          <Text selectable style={{ color: '#991b1b' }}>
+            {errorMessage}
+          </Text>
         </View>
       )}
       {busy && Boolean(stage) && (
