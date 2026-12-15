@@ -2,7 +2,7 @@
   "expo": {
     "name": "Dera Ride",
     "slug": "dera-ride",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "icon": "./assets/images/icon.png",
     "orientation": "portrait",
     "scheme": "deraride",
@@ -11,14 +11,26 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      ["expo-notifications", { "icon": "./assets/images/notification-icon.png", "color": "#D600C6" }],
-      ["expo-splash-screen", {
-        "image": "./assets/images/splash-icon.png",
-        "imageWidth": 220,
-        "resizeMode": "contain",
-        "backgroundColor": "#D600C6",
-        "dark": { "image": "./assets/images/splash-icon.png", "backgroundColor": "#D600C6" }
-      }]
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#1F8A70"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 340,
+          "resizeMode": "contain",
+          "backgroundColor": "#F8FAFC",
+          "dark": {
+            "image": "./assets/images/splash-icon.png",
+            "backgroundColor": "#F8FAFC"
+          }
+        }
+      ]
     ],
     "android": {
       "package": "com.deraride.app",
@@ -27,17 +39,33 @@
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundImage": "./assets/images/adaptive-background.png",
-        "backgroundColor": "#D600C6",
+        "backgroundColor": "#E5E5EA",
         "monochromeImage": "./assets/images/monochrome-icon.png"
       },
-      "permissions": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS"]
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "POST_NOTIFICATIONS"
+      ]
     },
     "ios": {
       "bundleIdentifier": "com.deraride.app",
-      "infoPlist": { "NSLocationWhenInUseUsageDescription": "Dera Ride uses your location to find pickup points and track active rides." }
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Dera Ride uses your location to find pickup points and track active rides."
+      }
     },
-    "web": { "favicon": "./assets/images/favicon.png" },
-    "extra": { "router": { "origin": false } }
+    "web": {
+      "favicon": "./assets/images/favicon.png"
+    },
+    "extra": {
+      "router": {
+        "origin": false
+      }
+    },
+    "androidStatusBar": {
+      "barStyle": "dark-content",
+      "backgroundColor": "#F8FAFC"
+    },
+    "backgroundColor": "#F8FAFC"
   }
 }
