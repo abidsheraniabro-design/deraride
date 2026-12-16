@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { supabase } from '@/lib/supabase';
+import { isValidPakistaniMobile, normalizePhoneInput } from '@/lib/contact';
 import {
   compressImageFile,
   readCompressedBase64,
@@ -69,6 +70,12 @@ export default function Onboarding() {
     if (Object.values(form).some(v => !v.trim()) || !car || !avatar) {
       return Alert.alert('Complete all required fields', 'Car and driver photos are required.');
     }
+    if (!isValidPakistaniMobile(form.phone)) {
+      return Alert.alert(
+        'Invalid phone number',
+        'Enter a valid Pakistani mobile number: 03XXXXXXXXX or +92XXXXXXXXXX.',
+      );
+    }
     if (busy) return;
     setBusy(true);
     setErrorMessage('');
@@ -134,7 +141,7 @@ export default function Onboarding() {
             .from('profiles')
             .update({
               full_name: user.user_metadata?.full_name || 'Driver',
-              phone: form.phone,
+              phone: normalizePhoneInput(form.phone),
               avatar_url: avatarUrl,
             })
             .eq('id', user.id);

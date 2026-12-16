@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Image,
-  Linking,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { initials, openExternalUrl, telUrl, whatsappUrl } from '@/lib/contact';
 import { cityFromAddress, getCachedCity } from '@/lib/geocoding';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
@@ -48,39 +48,6 @@ type Coords = { latitude: number; longitude: number };
 const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
 // A driver's live row older than this is ignored and the pickup point is used.
 const LIVE_STALE_MS = 10 * 60 * 1000;
-
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return '?';
-  const first = parts[0][0] ?? '';
-  const last = parts.length > 1 ? (parts[parts.length - 1][0] ?? '') : '';
-  return `${first}${last}`.toUpperCase() || '?';
-}
-
-function dialNumber(phone: string) {
-  return phone.replace(/[^\d+]/g, '');
-}
-
-/**
- * wa.me needs an international number. Dera Ride is Pakistan-only (PKR fares),
- * so local numbers starting with 0 (e.g. 0300…) are converted to 92300….
- */
-function whatsappNumber(phone: string) {
-  let digits = phone.replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('00')) digits = digits.slice(2);
-  else if (digits.startsWith('0')) digits = `92${digits.slice(1)}`;
-  else if (digits.startsWith('3') && digits.length === 10) digits = `92${digits}`;
-  return digits;
-}
-
-async function openUrl(url: string, label: string) {
-  try {
-    await Linking.openURL(url);
-  } catch (error) {
-    console.log(`[ride-contact] ${label} failed`, error);
-  }
-}
 
 /**
  * Compact contact header shown above ride chat messages while a ride is active
@@ -147,7 +114,21 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   const otherId =
     ride && user ? (ride.customer_id === user.id ? ride.driver_id : ride.customer_id) : null;
   const otherIsDriver = Boolean(ride && user && ride.customer_id === user.id && ride.driver_id);
-  const active = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
+  const viewerIsDriver = Boolean(ride && user && ride.customer_id !== user.id);
+  const viewerIsParticipant = Boolean(
+    ride &&
+      user &&
+      (ride.customer_id === user.id ||
+        ride.driver_id === user.id ||
+        (ride.status === 'pending' && ride.driver_id === null)),
+  );
+  // Shown for accepted/arrived/in_progress rides, and for a driver who opened
+  // chat on a pending request to negotiate before accepting.
+  const active = Boolean(
+    ride &&
+      (ACTIVE_STATUSES.includes(ride.status) ||
+        (ride.status === 'pending' && viewerIsDriver && ride.driver_id === null)),
+  );
 
   // ---- Other participant's profile (and driver profile + car when driver) ----
   useEffect(() => {
@@ -294,7 +275,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
     };
   }, [active, otherId, rideId, targetCoords]);
 
-  if (!ride || !active || !otherId || !profileDone) return null;
+  if (!ride || !active || !otherId || !profileDone || !viewerIsParticipant) return null;
 
   const driverView = otherIsDriver;
   const displayName =
@@ -351,7 +332,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
               {phone ? (
                 <>
                   <Pressable
-                    onPress={() => void openUrl(`tel:${dialNumber(phone)}`, 'Call')}
+                    onPress={() => void openExternalUrl(telUrl(phone), 'Call')}
                     hitSlop={6}
                     accessibilityRole="button"
                     accessibilityLabel={`Call ${displayName} at ${phone}`}
@@ -361,7 +342,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
                     </Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => void openUrl(`https://wa.me/${whatsappNumber(phone)}`, 'WhatsApp')}
+                    onPress={() => void openExternalUrl(whatsappUrl(phone), 'WhatsApp')}
                     hitSlop={6}
                     accessibilityRole="button"
                     accessibilityLabel={`WhatsApp ${displayName}`}
@@ -370,7 +351,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
                     <Ionicons name="logo-whatsapp" size={13} color="#15803d" />
                   </Pressable>
                   <Pressable
-                    onPress={() => void openUrl(`tel:${dialNumber(phone)}`, 'Call')}
+                    onPress={() => void openExternalUrl(telUrl(phone), 'Call')}
                     hitSlop={6}
                     accessibilityRole="button"
                     accessibilityLabel={`Call ${displayName}`}

@@ -65,7 +65,7 @@ export default function Login() {
     </View>
     <View style={{ marginTop: 22, alignItems: 'center', gap: 3 }}>
       <Text style={{ color: '#334155', fontSize: 13, fontWeight: '600' }}>Developed by Abid Sherani</Text>
-      <Text style={{ color: '#94a3b8', fontSize: 12 }}>v1.0.10</Text>
+      <Text style={{ color: '#94a3b8', fontSize: 12 }}>v1.0.11</Text>
     </View>
   </ScrollView>;
 }

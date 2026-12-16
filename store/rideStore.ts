@@ -1,4 +1,24 @@
 import { create } from 'zustand';
-export type Ride = { id: string; status: string; customer_id: string; driver_id: string | null; pickup_lat: number; pickup_lng: number; pickup_address: string | null; drop_lat: number; drop_lng: number; drop_address: string | null; distance_km: number | null; fare: number | null; created_at: string };
+export type Ride = {
+  id: string;
+  status: string;
+  customer_id: string;
+  driver_id: string | null;
+  pickup_lat: number;
+  pickup_lng: number;
+  pickup_address: string | null;
+  pickup_city: string | null;
+  drop_lat: number | null;
+  drop_lng: number | null;
+  drop_address: string | null;
+  drop_city: string | null;
+  distance_km: number | null;
+  fare: number | null;
+  fare_negotiable: boolean | null;
+  created_at: string;
+  accepted_at?: string | null;
+  completed_at?: string | null;
+  cancelled_at?: string | null;
+};
 type State = { activeRide: Ride | null; setActiveRide: (ride: Ride | null) => void };
 export const useRideStore = create<State>((set) => ({ activeRide: null, setActiveRide: activeRide => set({ activeRide }) }));

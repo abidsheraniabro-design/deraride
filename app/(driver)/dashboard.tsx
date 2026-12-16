@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
+import { DriverRequestPopup } from '@/components/DriverRequestPopup';
+import { placeText } from '@/lib/contact';
 import { supabase } from '@/lib/supabase';
-import { getCurrentLocation, watchLocation } from '@/lib/location';
+import { getCurrentLocation, watchLocation, type Coordinates } from '@/lib/location';
 import { setDriverLive } from '@/lib/realtime';
 import { useAuthStore } from '@/store/authStore';
 import type { Ride } from '@/store/rideStore';
+
+const HIDE_STORAGE_PREFIX = '@deraride/hidden-rides/';
+const MAX_STORED_HIDES = 200;
 
 function rideTime(ride: Ride) {
   const value = new Date(ride.created_at).getTime();
@@ -22,6 +28,26 @@ function latestPerCustomer(list: Ride[]): Ride[] {
   return [...newest.values()].sort((a, b) => rideTime(b) - rideTime(a));
 }
 
+async function loadStoredHiddenIds(userId: string): Promise<string[]> {
+  try {
+    const raw = await AsyncStorage.getItem(`${HIDE_STORAGE_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveStoredHiddenIds(userId: string, ids: Set<string>) {
+  try {
+    const list = Array.from(ids).slice(-MAX_STORED_HIDES);
+    await AsyncStorage.setItem(`${HIDE_STORAGE_PREFIX}${userId}`, JSON.stringify(list));
+  } catch (error) {
+    console.log('[driver-dashboard] hidden rides save failed', error);
+  }
+}
+
 export default function Dashboard() {
   const user = useAuthStore(s => s.session?.user);
   const [online, setOnline] = useState(false);
@@ -30,10 +56,14 @@ export default function Dashboard() {
   const [rides, setRides] = useState<Ride[]>([]);
   const [incoming, setIncomingState] = useState<Ride | null>(null);
   const [accepting, setAccepting] = useState(false);
+  const [driverCoords, setDriverCoords] = useState<Coordinates | null>(null);
   const seenRideIds = useRef(new Set<string>());
   const incomingRef = useRef<Ride | null>(null);
   const latestByCustomer = useRef(new Map<string, Ride>());
   const realtimeSeq = useRef(0);
+  // Ride IDs this driver hid/skipped: stored locally in AsyncStorage and in the
+  // ride_hides table so the same request never pops up again for this driver.
+  const hiddenRef = useRef<Set<string>>(new Set());
 
   const setIncoming = useCallback((ride: Ride | null) => {
     incomingRef.current = ride;
@@ -42,6 +72,7 @@ export default function Dashboard() {
 
   const applyPendingRide = useCallback(
     (ride: Ride, showPopup: boolean) => {
+      if (hiddenRef.current.has(ride.id)) return;
       realtimeSeq.current += 1;
       const existing = latestByCustomer.current.get(ride.customer_id);
       if (existing && existing.id !== ride.id && rideTime(existing) > rideTime(ride)) {
@@ -90,6 +121,25 @@ export default function Dashboard() {
     [setIncoming],
   );
 
+  /** Hide/skip one request for this driver only; the ride stays pending for others. */
+  const hideRide = useCallback(
+    (ride: Ride) => {
+      if (!user) return;
+      hiddenRef.current.add(ride.id);
+      void saveStoredHiddenIds(user.id, hiddenRef.current);
+      void supabase
+        .from('ride_hides')
+        .insert({ driver_id: user.id, ride_id: ride.id })
+        .then(({ error }) => {
+          if (error && error.code !== '23505') {
+            console.log('[driver-dashboard] ride_hides insert failed', error.message);
+          }
+        });
+      removePendingRide(ride.id);
+    },
+    [removePendingRide, user],
+  );
+
   useEffect(() => {
     if (!user) return;
     let mounted = true;
@@ -131,16 +181,33 @@ export default function Dashboard() {
       .subscribe();
 
     void (async () => {
-      const [{ data: profile, error: profileError }, { data: pending, error: ridesError }] =
-        await Promise.all([
-          supabase.from('driver_profiles').select('is_online').eq('user_id', user.id).maybeSingle(),
-          supabase.from('rides').select('*').eq('status', 'pending').order('created_at', { ascending: false }),
-        ]);
+      const [
+        { data: profile, error: profileError },
+        { data: pending, error: ridesError },
+        storedHidden,
+        { data: hideRows, error: hidesError },
+      ] = await Promise.all([
+        supabase.from('driver_profiles').select('is_online').eq('user_id', user.id).maybeSingle(),
+        supabase.from('rides').select('*').eq('status', 'pending').order('created_at', { ascending: false }),
+        loadStoredHiddenIds(user.id),
+        supabase.from('ride_hides').select('ride_id').eq('driver_id', user.id),
+      ]);
       if (!mounted) return;
       if (profileError) Alert.alert('Driver profile unavailable', profileError.message);
+      if (hidesError) {
+        // Table may not exist until migration 0006 is applied; local hides still work.
+        console.log('[driver-dashboard] ride_hides load failed', hidesError.message);
+      }
       setOnline(Boolean(profile?.is_online));
       if (ridesError) Alert.alert('Requests unavailable', ridesError.message);
-      const latest = latestPerCustomer((pending || []) as Ride[]);
+      const mergedHidden = new Set<string>(storedHidden);
+      for (const row of (hideRows || []) as Array<{ ride_id?: string }>) {
+        if (row.ride_id) mergedHidden.add(row.ride_id);
+      }
+      hiddenRef.current = mergedHidden;
+      if (mergedHidden.size) void saveStoredHiddenIds(user.id, mergedHidden);
+      const visible = ((pending || []) as Ride[]).filter(ride => !mergedHidden.has(ride.id));
+      const latest = latestPerCustomer(visible);
       latestByCustomer.current = new Map(latest.map(ride => [ride.customer_id, ride]));
       setRides(latest);
       setLoading(false);
@@ -158,7 +225,10 @@ export default function Dashboard() {
         .order('created_at', { ascending: false })
         .then(({ data, error }) => {
           if (!mounted || error || seqAtStart !== realtimeSeq.current) return;
-          const fresh = latestPerCustomer((data || []) as Ride[]);
+          const visible = ((data || []) as Ride[]).filter(
+            ride => !hiddenRef.current.has(ride.id),
+          );
+          const fresh = latestPerCustomer(visible);
           latestByCustomer.current = new Map(fresh.map(ride => [ride.customer_id, ride]));
           setRides(fresh);
           const shown = incomingRef.current;
@@ -179,6 +249,7 @@ export default function Dashboard() {
     let subscription: { remove: () => void } | undefined;
     void watchLocation(async coords => {
       if (!active) return;
+      setDriverCoords(coords);
       try { await setDriverLive(user.id, coords, true); }
       catch (error) { if (active) { setOnline(false); Alert.alert('Location update failed', error instanceof Error ? error.message : 'Could not share your location.'); } }
     }).then(value => { if (active) subscription = value; else value.remove(); })
@@ -192,6 +263,7 @@ export default function Dashboard() {
     try {
       if (!online) {
         const coords = await getCurrentLocation();
+        setDriverCoords(coords);
         const { data, error } = await supabase.from('driver_profiles').update({ is_online: true }).eq('user_id', user.id).select('user_id').maybeSingle();
         if (error) throw error;
         if (!data) throw new Error('Complete driver onboarding before going online.');
@@ -225,14 +297,19 @@ export default function Dashboard() {
     router.push(`/(driver)/ride/${ride.id}`);
   }
 
+  function chatRide(ride: Ride) {
+    setIncoming(null);
+    router.push(`/(driver)/ride/${ride.id}/chat`);
+  }
+
   if (!user) return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}><Text>Please sign in again.</Text></View>;
   return <View style={{ flex: 1, backgroundColor: '#f8fafc' }}>
     <ScrollView contentContainerStyle={{ padding: 20, gap: 14 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <Text style={{ fontSize: 28, fontWeight: '800' }}>Driver dashboard</Text>
         <View style={{ flexDirection: 'row', gap: 12 }}>
-          <Pressable onPress={() => router.push('/(driver)/earnings')}><Text>Earnings</Text></Pressable>
-          <Pressable onPress={() => router.push('/(driver)/profile')}><Text>Profile</Text></Pressable>
+          <Pressable onPress={() => router.push('/(driver)/earnings')}><Text style={{ color: '#1f8a70', fontWeight: '700' }}>Earnings</Text></Pressable>
+          <Pressable onPress={() => router.push('/(driver)/profile')}><Text style={{ color: '#1f8a70', fontWeight: '700' }}>Profile</Text></Pressable>
         </View>
       </View>
       <Pressable disabled={busy || loading} onPress={toggleOnline} style={{ padding: 16, borderRadius: 12, backgroundColor: online ? '#e76f51' : '#1f8a70', opacity: busy || loading ? .7 : 1 }}>
@@ -240,22 +317,34 @@ export default function Dashboard() {
       </Pressable>
       <Text style={{ color: online ? '#1f8a70' : '#64748b' }}>{online ? 'Online · sharing location every 5 seconds' : 'Offline · location is not shared'}</Text>
       <Text style={{ fontSize: 20, fontWeight: '700' }}>Incoming ride requests</Text>
-      {loading ? <ActivityIndicator /> : rides.length === 0 ? <Text style={{ color: '#64748b' }}>No pending requests right now.</Text> : rides.map(ride => <View key={ride.id} style={{ backgroundColor: 'white', padding: 14, borderRadius: 12, gap: 7 }}>
-        <Text style={{ fontWeight: '700' }}>{ride.pickup_address || 'Pickup'} → {ride.drop_address || 'Drop-off'}</Text>
-        <Text>{Number(ride.distance_km || 0).toFixed(1)} km · PKR {Number(ride.fare || 0).toFixed(0)}</Text>
-        <Pressable onPress={() => setIncoming(ride)} style={{ backgroundColor: '#1f8a70', padding: 11, borderRadius: 8 }}><Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>View request</Text></Pressable>
-      </View>)}
+      {loading ? <ActivityIndicator /> : rides.length === 0 ? <Text style={{ color: '#64748b' }}>No pending requests right now.</Text> : rides.map(ride => {
+        const negotiable =
+          Boolean(ride.fare_negotiable) || ride.fare === null || ride.drop_lat === null || ride.drop_lng === null;
+        return <View key={ride.id} style={{ backgroundColor: 'white', padding: 14, borderRadius: 12, gap: 7 }}>
+          <Text style={{ fontWeight: '700' }}>
+            Pickup: {placeText(ride.pickup_city, ride.pickup_address) || 'Not provided'}
+          </Text>
+          <Text style={{ fontWeight: '600' }}>
+            Drop: {placeText(ride.drop_city, ride.drop_address) || 'Not provided'}
+          </Text>
+          <Text style={{ color: '#475569' }}>
+            {ride.distance_km !== null && ride.distance_km !== undefined ? `${Number(ride.distance_km).toFixed(1)} km · ` : ''}
+            {negotiable ? 'Fare: Negotiable in chat' : `PKR ${Number(ride.fare || 0).toFixed(0)}`}
+          </Text>
+          <Pressable onPress={() => setIncoming(ride)} style={{ backgroundColor: '#1f8a70', padding: 11, borderRadius: 8 }}><Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>View request</Text></Pressable>
+        </View>;
+      })}
     </ScrollView>
-    <Modal visible={Boolean(incoming)} transparent animationType="slide" onRequestClose={() => setIncoming(null)}>
-      <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15,23,42,0.45)' }}>
-        <View style={{ backgroundColor: 'white', padding: 24, borderTopLeftRadius: 22, borderTopRightRadius: 22, gap: 12 }}>
-          <Text style={{ fontSize: 24, fontWeight: '800' }}>New ride request</Text>
-          <Text>{incoming?.pickup_address || 'Pickup'} → {incoming?.drop_address || 'Drop-off'}</Text>
-          <Text>{Number(incoming?.distance_km || 0).toFixed(1)} km · PKR {Number(incoming?.fare || 0).toFixed(0)}</Text>
-          <Pressable disabled={accepting || !online} onPress={() => incoming && void acceptRide(incoming)} style={{ padding: 15, borderRadius: 10, backgroundColor: online ? '#1f8a70' : '#94a3b8' }}><Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>{accepting ? 'Accepting…' : online ? 'Accept Ride' : 'Go online to accept'}</Text></Pressable>
-          <Pressable disabled={accepting} onPress={() => setIncoming(null)} style={{ padding: 12 }}><Text style={{ textAlign: 'center' }}>Dismiss</Text></Pressable>
-        </View>
-      </View>
-    </Modal>
+
+    <DriverRequestPopup
+      ride={incoming}
+      driverCoords={driverCoords}
+      online={online}
+      accepting={accepting}
+      onAccept={ride => void acceptRide(ride)}
+      onChat={chatRide}
+      onHide={hideRide}
+      onDismiss={() => setIncoming(null)}
+    />
   </View>;
 }

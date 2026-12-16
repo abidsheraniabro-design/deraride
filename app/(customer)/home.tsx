@@ -1,34 +1,56 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { MapView } from '@/components/MapView';
+import {
+  EMPTY_PLACE,
+  LocationPicker,
+  type PlaceValue,
+} from '@/components/LocationPicker';
+import { isValidPakistaniMobile, placeText } from '@/lib/contact';
+import { reverseGeocodeDetails } from '@/lib/geocoding';
 import { getCurrentLocation, type Coordinates } from '@/lib/location';
-import { reverseGeocode, searchPlaces } from '@/lib/geocoding';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 
+// Fallback map centre (Dera Murad Jamali) until GPS or a manual pickup is set.
+const DEFAULT_MAP_CENTER: Coordinates = { latitude: 28.5466, longitude: 68.2231 };
+
 export default function Home() {
   const user = useAuthStore(s => s.session?.user);
-  const [pickup, setPickup] = useState<Coordinates | null>(null);
-  const [pickupAddress, setPickupAddress] = useState('Finding your pickup…');
+  const profile = useAuthStore(s => s.profile);
+  const [pickup, setPickup] = useState<PlaceValue>(EMPTY_PLACE);
+  const [drop, setDrop] = useState<PlaceValue>(EMPTY_PLACE);
+  const [mapTarget, setMapTarget] = useState<'pickup' | 'drop'>('drop');
+  const [gpsBusy, setGpsBusy] = useState(false);
   const [locationError, setLocationError] = useState('');
-  const [drop, setDrop] = useState<Coordinates | null>(null);
-  const [dropAddress, setDropAddress] = useState('');
-  const [suggestions, setSuggestions] = useState<Array<{ display_name: string; lat: string; lon: string }>>([]);
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [distanceKm, setDistanceKm] = useState<number | null>(null);
   const [fare, setFare] = useState<number | null>(null);
   const [routing, setRouting] = useState(false);
   const [booking, setBooking] = useState(false);
   const [cooldown, setCooldown] = useState(0);
-  const [searching, setSearching] = useState(false);
   const mounted = useRef(true);
+  const routeSeq = useRef(0);
+  const tapSeq = useRef(0);
   const BOOK_COOLDOWN_SECONDS = 12;
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      routeSeq.current += 1;
+      tapSeq.current += 1;
+    };
   }, []);
 
   useEffect(() => {
@@ -37,111 +59,167 @@ export default function Home() {
     return () => clearTimeout(timer);
   }, [cooldown]);
 
-  const loadLocation = useCallback(async () => {
+  const loadPickupFromGps = useCallback(async () => {
+    setGpsBusy(true);
     setLocationError('');
     try {
       const current = await getCurrentLocation();
       if (!mounted.current) return;
-      setPickup(current);
+      let address = `Lat ${current.latitude.toFixed(5)}, Lng ${current.longitude.toFixed(5)}`;
+      let city = '';
       try {
-        const address = await reverseGeocode(current);
-        if (mounted.current) setPickupAddress(address);
+        const details = await reverseGeocodeDetails(current);
+        if (details.displayName) address = details.displayName;
+        city = details.city;
       } catch {
-        if (mounted.current) setPickupAddress('Pickup from your current location');
+        // Coordinates alone are still a valid pickup address.
       }
+      if (!mounted.current) return;
+      setPickup({ address, city, coords: current, source: 'gps' });
     } catch (error) {
       if (!mounted.current) return;
-      setLocationError(error instanceof Error ? error.message : 'Location unavailable');
-      setPickupAddress('Choose a pickup by allowing location access.');
+      setLocationError(
+        error instanceof Error
+          ? error.message
+          : 'Location unavailable. Choose pickup from search, a city chip, or the map instead.',
+      );
+    } finally {
+      if (mounted.current) setGpsBusy(false);
     }
   }, []);
 
-  useEffect(() => { void loadLocation(); }, [loadLocation]);
+  // Pickup defaults to GPS auto-detect and stays editable afterwards.
+  useEffect(() => {
+    void loadPickupFromGps();
+  }, [loadPickupFromGps]);
 
-  async function calculateRoute(destination: Coordinates) {
-    if (!pickup) return;
-    setRouting(true);
+  async function handleMapTap(location: Coordinates) {
+    const target = mapTarget;
+    tapSeq.current += 1;
+    const mine = tapSeq.current;
+    let addressText = `${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}`;
+    let city = '';
     try {
-      const result = await routeBetween(pickup, destination);
-      if (!mounted.current) return;
-      setRoute(result.coordinates);
-      setDistanceKm(result.distanceKm);
-      setFare(180 + result.distanceKm * 55);
-    } catch (error) {
-      if (!mounted.current) return;
-      setFare(null);
-      Alert.alert('Route unavailable', error instanceof Error ? error.message : 'Please try another destination.');
-    } finally {
-      if (mounted.current) setRouting(false);
-    }
-  }
-
-  async function chooseDrop(item: { display_name: string; lat: string; lon: string }) {
-    const destination = { latitude: Number(item.lat), longitude: Number(item.lon) };
-    setDrop(destination);
-    setDropAddress(item.display_name);
-    setSuggestions([]);
-    await calculateRoute(destination);
-  }
-
-  async function chooseMapPin(location: Coordinates) {
-    setDrop(location);
-    setFare(null);
-    setDistanceKm(null);
-    try {
-      const address = await reverseGeocode(location);
-      if (mounted.current) setDropAddress(address);
+      const details = await reverseGeocodeDetails(location);
+      if (details.displayName) addressText = details.displayName;
+      city = details.city;
     } catch {
-      if (mounted.current) setDropAddress('Map pin');
+      // Keep the coordinate label when reverse geocoding is unavailable.
     }
-    await calculateRoute(location);
+    if (!mounted.current || tapSeq.current !== mine) return;
+    const place: PlaceValue = { address: addressText, city, coords: location, source: 'map' };
+    if (target === 'pickup') {
+      setPickup(place);
+      setMapTarget('drop');
+    } else {
+      setDrop(place);
+    }
   }
 
-  async function updateSearch(query: string) {
-    setDropAddress(query);
-    setDrop(null);
-    setFare(null);
-    setDistanceKm(null);
-    setRoute([]);
-    if (query.trim().length < 3) {
-      setSuggestions([]);
+  // Route + estimated fare whenever both points have coordinates. A custom
+  // typed destination without coordinates keeps fare/distance empty (negotiable).
+  useEffect(() => {
+    const from = pickup.coords;
+    const to = drop.coords;
+    routeSeq.current += 1;
+    const mine = routeSeq.current;
+    if (!from || !to) {
+      setRoute([]);
+      setDistanceKm(null);
+      setFare(null);
+      setRouting(false);
       return;
     }
-    setSearching(true);
-    try {
-      const found = await searchPlaces(query);
-      if (mounted.current) setSuggestions(found);
-    } catch {
-      if (mounted.current) setSuggestions([]);
-    } finally {
-      if (mounted.current) setSearching(false);
-    }
-  }
+    setRouting(true);
+    setFare(null);
+    setDistanceKm(null);
+    void routeBetween(from, to)
+      .then(result => {
+        if (!mounted.current || routeSeq.current !== mine) return;
+        setRoute(result.coordinates);
+        setDistanceKm(result.distanceKm);
+        setFare(180 + result.distanceKm * 55);
+      })
+      .catch(error => {
+        if (!mounted.current || routeSeq.current !== mine) return;
+        setRoute([]);
+        setDistanceKm(null);
+        setFare(null);
+        Alert.alert(
+          'Route unavailable',
+          error instanceof Error ? error.message : 'Please try another destination.',
+        );
+      })
+      .finally(() => {
+        if (mounted.current && routeSeq.current === mine) setRouting(false);
+      });
+  }, [pickup.coords, drop.coords]);
+
+  const phoneOk = isValidPakistaniMobile(profile?.phone);
+  const photoOk = Boolean(profile?.avatar_url);
+  const profileComplete = phoneOk && photoOk;
+  const negotiable = Boolean(drop.address.trim()) && !drop.coords;
+  const mapCenter = pickup.coords ?? drop.coords ?? DEFAULT_MAP_CENTER;
 
   async function book() {
-    if (!pickup || !drop || !user || fare === null || distanceKm === null || booking || routing || cooldown > 0) return;
+    if (!user || booking || routing || cooldown > 0) return;
+    if (!pickup.coords) {
+      Alert.alert(
+        'Pickup required',
+        'Set pickup with GPS, a search suggestion, a city chip, or by tapping the map.',
+      );
+      return;
+    }
+    if (!drop.address.trim()) {
+      Alert.alert('Destination required', 'Search an address, choose a city chip, or tap the map for your drop.');
+      return;
+    }
+    if (!negotiable && (fare === null || distanceKm === null)) {
+      Alert.alert('Route not ready', 'Wait for the route and fare to finish calculating.');
+      return;
+    }
+    if (!profileComplete) {
+      const detail =
+        !phoneOk && !photoOk
+          ? 'Add a profile photo and a valid Pakistani mobile number (03XXXXXXXXX or +92XXXXXXXXXX) before booking.'
+          : !phoneOk
+            ? 'Add a valid Pakistani mobile number (03XXXXXXXXX or +92XXXXXXXXXX) before booking.'
+            : 'Add a profile photo before booking so your driver can recognise you.';
+      Alert.alert('Complete your profile to book', detail, [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Complete profile', onPress: () => router.push('/(customer)/profile') },
+      ]);
+      return;
+    }
     setBooking(true);
     try {
       // book_ride enforces one pending ride per customer atomically and
       // returns the created ride (as an object or a single-row array).
       const { data, error } = await supabase.rpc('book_ride', {
-        p_pickup_lat: pickup.latitude,
-        p_pickup_lng: pickup.longitude,
-        p_pickup_address: pickupAddress,
-        p_drop_lat: drop.latitude,
-        p_drop_lng: drop.longitude,
-        p_drop_address: dropAddress,
-        p_distance_km: distanceKm,
-        p_fare: fare,
+        p_pickup_lat: pickup.coords.latitude,
+        p_pickup_lng: pickup.coords.longitude,
+        p_pickup_address: pickup.address,
+        p_pickup_city: pickup.city || null,
+        p_drop_lat: drop.coords ? drop.coords.latitude : null,
+        p_drop_lng: drop.coords ? drop.coords.longitude : null,
+        p_drop_address: drop.address.trim(),
+        p_drop_city: drop.city || null,
+        p_distance_km: negotiable ? null : distanceKm,
+        p_fare: negotiable ? null : fare,
+        p_fare_negotiable: negotiable,
       });
       if (!mounted.current) return;
       if (error) {
-        const duplicate = /one_pending_ride_per_customer|duplicate key|already have a pending ride/i.test(error.message);
+        const flat = `${error.code || ''} ${error.message || ''}`;
+        const duplicate = /one_pending_ride_per_customer|duplicate key|already have a pending ride/i.test(flat);
+        const missingMigration = /could not find the function|PGRST202|schema cache/i.test(flat);
         Alert.alert(
           'Booking failed',
           duplicate
             ? 'You already have a pending ride. Wait for a driver or cancel it before booking again.'
-            : error.message,
+            : missingMigration
+              ? 'The database is missing the updated book_ride function. Run supabase/migrations/0006_ride_negotiation.sql in the Supabase SQL editor, then try again.'
+              : error.message,
         );
         return;
       }
@@ -164,46 +242,289 @@ export default function Home() {
     }
   }
 
-  return <View style={{ flex: 1 }}>
-    <View style={{ height: '52%' }}>
-      {pickup
-        ? <MapView center={pickup} drop={drop || undefined} route={route} onPress={chooseMapPin} />
-        : <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
-          <Text>{locationError || 'Waiting for location…'}</Text>
-          <Pressable onPress={() => void loadLocation()} style={{ marginTop: 12, padding: 12, backgroundColor: '#1f8a70', borderRadius: 9 }}>
-            <Text style={{ color: 'white' }}>Try location again</Text>
-          </Pressable>
-        </View>}
-    </View>
-    <View style={{ flex: 1, padding: 16, gap: 8, backgroundColor: '#f8fafc' }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ fontWeight: '700' }}>Pickup</Text>
-        <View style={{ flexDirection: 'row', gap: 12 }}>
-          <Pressable onPress={() => router.push('/(customer)/history')}><Text>History</Text></Pressable>
-          <Pressable onPress={() => router.push('/(customer)/profile')}><Text>Profile</Text></Pressable>
+  return (
+    <View style={styles.root}>
+      <View style={styles.mapBox}>
+        <MapView
+          center={mapCenter}
+          drop={drop.coords ?? undefined}
+          route={route}
+          onPress={location => void handleMapTap(location)}
+        />
+        <View style={styles.mapHint} pointerEvents="none">
+          <Ionicons name="hand-left-outline" size={12} color="#ffffff" />
+          <Text style={styles.mapHintText}>
+            Tap map to set {mapTarget === 'pickup' ? 'Pickup' : 'Drop'}
+          </Text>
         </View>
       </View>
-      <Text>{pickupAddress}</Text>
-      <TextInput
-        value={dropAddress}
-        onChangeText={updateSearch}
-        placeholder="Where to? Search an address"
-        style={{ backgroundColor: 'white', borderWidth: 1, borderColor: '#cbd5e1', padding: 13, borderRadius: 10 }}
-      />
-      {searching && <Text>Searching addresses…</Text>}
-      {suggestions.map(place => <Pressable key={`${place.lat}:${place.lon}`} onPress={() => void chooseDrop(place)}>
-        <Text style={{ padding: 8 }}>{place.display_name}</Text>
-      </Pressable>)}
-      {fare !== null && <Text style={{ fontSize: 18, fontWeight: '700' }}>Estimated fare: PKR {fare.toFixed(0)} · {distanceKm?.toFixed(1)} km</Text>}
-      <Pressable
-        disabled={!pickup || !drop || fare === null || booking || routing || cooldown > 0}
-        onPress={() => void book()}
-        style={{ backgroundColor: '#1f8a70', padding: 15, borderRadius: 10, opacity: !pickup || !drop || fare === null || booking || routing || cooldown > 0 ? .5 : 1 }}
+
+      <ScrollView
+        style={styles.panelScroll}
+        contentContainerStyle={styles.panel}
+        keyboardShouldPersistTaps="handled"
       >
-        <Text style={{ textAlign: 'center', color: 'white', fontWeight: '700' }}>
-          {booking ? 'Booking…' : routing ? 'Calculating route…' : cooldown > 0 ? `Please wait ${cooldown}s` : 'Book Ride'}
-        </Text>
-      </Pressable>
+        <View style={styles.topRow}>
+          <Text style={styles.title}>Book a ride</Text>
+          <View style={styles.topLinks}>
+            <Pressable onPress={() => router.push('/(customer)/history')} hitSlop={6}>
+              <Text style={styles.link}>History</Text>
+            </Pressable>
+            <Pressable onPress={() => router.push('/(customer)/profile')} hitSlop={6}>
+              <Text style={styles.link}>Profile</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {!profileComplete && (
+          <View style={styles.profileBanner}>
+            <Ionicons name="person-circle-outline" size={18} color="#b45309" />
+            <Text style={styles.profileBannerText}>
+              {!photoOk && !phoneOk
+                ? 'Add a profile photo and phone number to book.'
+                : !photoOk
+                  ? 'Add a profile photo to book.'
+                  : 'Add a valid phone number (03XXXXXXXXX or +92XXXXXXXXXX) to book.'}
+            </Text>
+            <Pressable
+              onPress={() => router.push('/(customer)/profile')}
+              style={styles.profileBannerBtn}
+            >
+              <Text style={styles.profileBannerBtnText}>Complete</Text>
+            </Pressable>
+          </View>
+        )}
+
+        <LocationPicker
+          label="Pickup"
+          value={pickup}
+          onChange={setPickup}
+          onUseGps={() => void loadPickupFromGps()}
+          gpsBusy={gpsBusy}
+          onPickOnMap={() => setMapTarget('pickup')}
+          mapActive={mapTarget === 'pickup'}
+          placeholder="Search pickup address or area"
+          noCoordsHint="Pickup needs a pin — choose a suggestion, a city chip, or tap the map."
+        />
+        {Boolean(locationError) && (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>{locationError}</Text>
+            <Pressable onPress={() => void loadPickupFromGps()}>
+              <Text style={styles.link}>Try location again</Text>
+            </Pressable>
+          </View>
+        )}
+
+        <LocationPicker
+          label="Drop"
+          value={drop}
+          onChange={setDrop}
+          onPickOnMap={() => setMapTarget('drop')}
+          mapActive={mapTarget === 'drop'}
+          placeholder="Where to? Search address or choose a city"
+          noCoordsHint="Custom destination without a pin — you can still book; fare will be negotiable in chat."
+        />
+
+        <View style={styles.summary}>
+          <Text numberOfLines={2} style={styles.summaryLine}>
+            <Text style={styles.summaryLabel}>Pickup: </Text>
+            {pickup.address.trim()
+              ? `${placeText(pickup.city, pickup.address)}${
+                  pickup.coords
+                    ? ` (${pickup.coords.latitude.toFixed(4)}, ${pickup.coords.longitude.toFixed(4)})`
+                    : ''
+                }`
+              : 'Not set'}
+          </Text>
+          <Text numberOfLines={2} style={styles.summaryLine}>
+            <Text style={styles.summaryLabel}>Drop: </Text>
+            {drop.address.trim()
+              ? `${placeText(drop.city, drop.address)}${
+                  drop.coords
+                    ? ` (${drop.coords.latitude.toFixed(4)}, ${drop.coords.longitude.toFixed(4)})`
+                    : ''
+                }`
+              : 'Not set'}
+          </Text>
+        </View>
+
+        {routing ? (
+          <Text style={styles.fareText}>Calculating fare…</Text>
+        ) : negotiable ? (
+          <Text style={styles.fareText}>Fare: Negotiable in chat</Text>
+        ) : fare !== null && distanceKm !== null ? (
+          <Text style={styles.fareText}>
+            Estimated fare: PKR {fare.toFixed(0)} · {distanceKm.toFixed(1)} km
+          </Text>
+        ) : null}
+        {negotiable ? (
+          <Text style={styles.negotiableHint}>
+            Custom destination without a map pin: you and the driver agree the fare in chat.
+          </Text>
+        ) : null}
+
+        <Pressable
+          disabled={booking || routing || cooldown > 0}
+          onPress={() => void book()}
+          accessibilityRole="button"
+          accessibilityLabel="Book ride"
+          style={[
+            styles.bookBtn,
+            (booking || routing || cooldown > 0) && styles.bookBtnDisabled,
+          ]}
+        >
+          <Text style={styles.bookBtnText}>
+            {booking
+              ? 'Booking…'
+              : routing
+                ? 'Calculating route…'
+                : cooldown > 0
+                  ? `Please wait ${cooldown}s`
+                  : negotiable
+                    ? 'Book Ride · Fare negotiable'
+                    : 'Book Ride'}
+          </Text>
+        </Pressable>
+      </ScrollView>
     </View>
-  </View>;
+  );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+  },
+  mapBox: {
+    height: '34%',
+    minHeight: 180,
+  },
+  mapHint: {
+    position: 'absolute',
+    top: 10,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+  },
+  mapHintText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  panelScroll: {
+    flex: 1,
+  },
+  panel: {
+    padding: 14,
+    gap: 12,
+    paddingBottom: 28,
+  },
+  topRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  title: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  topLinks: {
+    flexDirection: 'row',
+    gap: 14,
+  },
+  link: {
+    color: '#1f8a70',
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  profileBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#fef3c7',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#fcd34d',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  profileBannerText: {
+    flex: 1,
+    color: '#92400e',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  profileBannerBtn: {
+    backgroundColor: '#b45309',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  profileBannerBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: '#fee2e2',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  errorText: {
+    flex: 1,
+    color: '#991b1b',
+    fontSize: 12,
+  },
+  summary: {
+    backgroundColor: '#ffffff',
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#e2e8f0',
+    padding: 10,
+    gap: 4,
+  },
+  summaryLine: {
+    color: '#334155',
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  summaryLabel: {
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  fareText: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  negotiableHint: {
+    color: '#64748b',
+    fontSize: 12,
+    marginTop: -6,
+  },
+  bookBtn: {
+    backgroundColor: '#1f8a70',
+    padding: 15,
+    borderRadius: 10,
+  },
+  bookBtnDisabled: {
+    opacity: 0.55,
+  },
+  bookBtnText: {
+    textAlign: 'center',
+    color: '#ffffff',
+    fontWeight: '700',
+    fontSize: 15,
+  },
+});

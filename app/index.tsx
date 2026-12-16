@@ -29,7 +29,7 @@ export default function Index() {
         <Text style={{ marginTop: 10, fontSize: 14, fontWeight: '600', color: '#334155' }}>
           Developed by Abid Sherani
         </Text>
-        <Text style={{ fontSize: 12, color: '#94a3b8' }}>v1.0.10</Text>
+        <Text style={{ fontSize: 12, color: '#94a3b8' }}>v1.0.11</Text>
       </View>
     );
   }
