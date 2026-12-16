@@ -26,6 +26,7 @@ import {
 } from 'expo-audio';
 import { File } from 'expo-file-system';
 import { ChatBubble } from './ChatBubble';
+import { RideContactCard } from './RideContactCard';
 import { VoiceBubble } from './VoiceBubble';
 import { withRetry } from '@/lib/network';
 import { supabase } from '@/lib/supabase';
@@ -356,6 +357,11 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
           {title}
         </Text>
       </View>
+
+      {/* Contact header for the other party (avatar, phone, city, car details).
+          Only rendered while the ride is active; sits above the KAV so chat and
+          keyboard resizing continue to use the remaining height. */}
+      <RideContactCard rideId={rideId} />
 
       {/* The header above lives inside this screen root, so the KAV frame
           already starts at the top of the window. Passing the header height

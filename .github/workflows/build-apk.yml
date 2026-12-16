@@ -98,6 +98,7 @@ jobs:
           grep -qF "https://router.project-osrm.org" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the OSRM URL"; exit 1; }
           grep -qF "https://nominatim.openstreetmap.org" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Nominatim URL"; exit 1; }
           grep -qF "ride-chat-" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ride chat screen"; exit 1; }
+          grep -qF "ride-contact-ride-" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ride chat contact header"; exit 1; }
           grep -qF "exchangeCodeForSession" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the OAuth code exchange"; exit 1; }
 
           PERMISSIONS=$("$AAPT2" dump permissions "$APK")
@@ -109,6 +110,6 @@ jobs:
           echo "$MANIFEST" | grep -qF "0x00000010" || { echo "::error::Manifest does not use adjustResize (0x10)"; exit 1; }
           echo "$MANIFEST" | grep -qE 'scheme.*="deraride"' || { echo "::error::Manifest has no deraride deep-link scheme"; exit 1; }
 
-          echo "APK verified: versionName=$VERSION_NAME, bundle has Supabase URL+anon key, OSRM, Nominatim, ride-chat, OAuth exchange, INTERNET+CAMERA permissions, adjustResize, deraride scheme"
+          echo "APK verified: versionName=$VERSION_NAME, bundle has Supabase URL+anon key, OSRM, Nominatim, ride-chat, ride-contact header, OAuth exchange, INTERNET+CAMERA permissions, adjustResize, deraride scheme"
       - uses: actions/upload-artifact@v4
         with: { name: deraride-release-apk, path: android/app/build/outputs/apk/release/*.apk }
