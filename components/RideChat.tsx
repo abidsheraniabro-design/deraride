@@ -27,6 +27,7 @@ import {
 import { File } from 'expo-file-system';
 import { ChatBubble } from './ChatBubble';
 import { RideContactCard } from './RideContactCard';
+import { RideLiveMiniMap } from './RideLiveMiniMap';
 import { VoiceBubble } from './VoiceBubble';
 import { withRetry } from '@/lib/network';
 import { supabase } from '@/lib/supabase';
@@ -113,6 +114,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
   const recorderState = useAudioRecorderState(recorder, 200);
   const recordingRef = useRef(false);
   const finishingRef = useRef(false);
+  const preparedRef = useRef(false);
   const autoStopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopRecordingRef = useRef<(mode: 'send' | 'cancel') => Promise<void>>(async () => {});
 
@@ -223,9 +225,18 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
 
   useEffect(() => {
     return () => {
-      if (autoStopTimer.current) clearTimeout(autoStopTimer.current);
+      if (autoStopTimer.current) {
+        clearTimeout(autoStopTimer.current);
+        autoStopTimer.current = null;
+      }
+      // Leaving the chat mid-recording must release the microphone.
+      if (recordingRef.current) {
+        recordingRef.current = false;
+        void recorder.stop().catch(() => {});
+        void setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
+      }
     };
-  }, []);
+  }, [recorder]);
 
   async function startRecording() {
     if (recording || recordingRef.current || uploadingVoice || sending) return;
@@ -238,10 +249,16 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
         return;
       }
       await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
-      await recorder.prepareToRecordAsync();
+      // prepareToRecordAsync() initialises a fresh native recording session.
+      // stop() releases the previous recorder, so this runs before every note
+      // and the second, third and later voice notes keep working.
+      if (!preparedRef.current) {
+        await recorder.prepareToRecordAsync();
+        preparedRef.current = true;
+      }
       finishingRef.current = false;
-      recorder.record();
       recordingRef.current = true;
+      recorder.record();
       setRecording(true);
       if (autoStopTimer.current) clearTimeout(autoStopTimer.current);
       autoStopTimer.current = setTimeout(() => {
@@ -249,7 +266,10 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
       }, MAX_VOICE_MS);
     } catch (error) {
       recordingRef.current = false;
+      preparedRef.current = false;
+      setRecording(false);
       setSendError(`Could not start recording: ${errorText(error)}`);
+      void setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
     }
   }
 
@@ -262,10 +282,12 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
       autoStopTimer.current = null;
     }
     setRecording(false);
+    let uri: string | null = null;
     try {
       const durationMillis = Math.min(recorderState.durationMillis, MAX_VOICE_MS);
       await recorder.stop();
-      const uri = recorder.uri;
+      preparedRef.current = false;
+      uri = recorder.uri;
       if (mode === 'cancel') return;
       if (!uri) throw new Error('The recording produced no audio file.');
       const seconds = Math.min(durationMillis / 1000, MAX_VOICE_SECONDS);
@@ -277,8 +299,30 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
     } catch (error) {
       setSendError(`Could not finish the recording: ${errorText(error)}`);
     } finally {
-      void setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
+      // Fully reset the recorder session for the next note. stop() releases
+      // the native recorder; startRecording() prepares a fresh one after the
+      // audio mode is set back to recording, so every note starts cleanly.
+      recordingRef.current = false;
       finishingRef.current = false;
+      setRecording(false);
+      setUploadingVoice(false);
+      if (autoStopTimer.current) {
+        clearTimeout(autoStopTimer.current);
+        autoStopTimer.current = null;
+      }
+      if (uri) {
+        try {
+          new File(uri).delete();
+        } catch {
+          // The temp file may already have been cleaned up by the OS.
+        }
+      }
+      preparedRef.current = false;
+      try {
+        await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
+      } catch {
+        // Ignore audio-mode reset failures; the next note re-enables recording.
+      }
     }
   }
   stopRecordingRef.current = stopRecording;
@@ -288,7 +332,9 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
     setUploadingVoice(true);
     setSendError('');
     try {
-      const path = `${rideId}/${uuidV4()}.m4a`;
+      // UUID + timestamp: even two fast recordings in the same millisecond
+      // cannot collide, and upsert is deliberately disabled.
+      const path = `${rideId}/${uuidV4()}-${Date.now()}.m4a`;
       // Upload an ArrayBuffer (no FormData/Blob) for reliable Android release uploads.
       const { error: uploadError } = await withRetry('Voice upload', async () => {
         const bytes = await new File(uri).arrayBuffer();
@@ -362,6 +408,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
           Only rendered while the ride is active; sits above the KAV so chat and
           keyboard resizing continue to use the remaining height. */}
       <RideContactCard rideId={rideId} />
+      <RideLiveMiniMap rideId={rideId} />
 
       {/* The header above lives inside this screen root, so the KAV frame
           already starts at the top of the window. Passing the header height

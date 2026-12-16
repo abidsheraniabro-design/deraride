@@ -52,6 +52,7 @@ const MAP_HTML = `<!DOCTYPE html>
   var pickupMarker = null;
   var dropMarker = null;
   var driverMarker = null;
+  var customerMarker = null;
   var routeLine = null;
 
   map.on('click', function (event) {
@@ -62,8 +63,9 @@ const MAP_HTML = `<!DOCTYPE html>
     try {
       state = state || {};
       var center = state.center;
-      if (center) {
-        var pickupAt = [center.latitude, center.longitude];
+      var pickupPoint = state.pickup || center;
+      if (pickupPoint) {
+        var pickupAt = [pickupPoint.latitude, pickupPoint.longitude];
         if (!pickupMarker) pickupMarker = L.marker(pickupAt, { icon: pin('#1f8a70'), title: 'Pickup' }).addTo(map);
         else pickupMarker.setLatLng(pickupAt);
       }
@@ -86,6 +88,15 @@ const MAP_HTML = `<!DOCTYPE html>
         driverMarker = null;
       }
 
+      if (state.customer) {
+        var customerAt = [state.customer.latitude, state.customer.longitude];
+        if (!customerMarker) customerMarker = L.marker(customerAt, { icon: pin('#2563eb'), title: 'Customer' }).addTo(map);
+        else customerMarker.setLatLng(customerAt);
+      } else if (customerMarker) {
+        map.removeLayer(customerMarker);
+        customerMarker = null;
+      }
+
       if (state.route && state.route.length > 1) {
         var line = state.route.map(function (point) { return [point.latitude, point.longitude]; });
         if (!routeLine) routeLine = L.polyline(line, { color: '#1f8a70', weight: 4 }).addTo(map);
@@ -96,14 +107,15 @@ const MAP_HTML = `<!DOCTYPE html>
       }
 
       if (center) {
+        var anchor = pickupPoint || center;
         if (state.fit && state.drop) {
           var bounds = L.latLngBounds([
-            [center.latitude, center.longitude],
+            [anchor.latitude, anchor.longitude],
             [state.drop.latitude, state.drop.longitude]
           ]);
           map.fitBounds(bounds.pad(0.3));
         } else if (state.fit) {
-          map.setView([center.latitude, center.longitude], 16);
+          map.setView([anchor.latitude, anchor.longitude], 16);
         } else if (state.recenter) {
           map.setView([center.latitude, center.longitude], Math.max(map.getZoom(), 15));
         }
@@ -123,24 +135,33 @@ const MAP_HTML = `<!DOCTYPE html>
 
 type Props = {
   center: Coordinates;
+  /** Pickup marker when the map viewport is centred somewhere else (e.g. on the driver). */
+  pickup?: Coordinates;
   driver?: Coordinates;
+  customer?: Coordinates;
   drop?: Coordinates;
   route?: Coordinates[];
+  /** Fit pickup + drop into view. Defaults to true when a drop point is present. */
+  fit?: boolean;
+  /** Keep the viewport centred on `center` as it changes. Defaults to true when there is no drop. */
+  recenter?: boolean;
   onPress?: (location: Coordinates) => void;
 };
 
-export function MapView({ center, driver, drop, route, onPress }: Props) {
+export function MapView({ center, pickup, driver, customer, drop, route, fit, recenter, onPress }: Props) {
   const webRef = useRef<WebView>(null);
   const readyRef = useRef(false);
   const lastPayloadRef = useRef('');
 
   const payload = JSON.stringify({
     center,
+    pickup: pickup || null,
     driver: driver || null,
+    customer: customer || null,
     drop: drop || null,
     route: route && route.length > 1 ? route : null,
-    fit: Boolean(drop),
-    recenter: !drop,
+    fit: fit ?? Boolean(drop),
+    recenter: recenter ?? !drop,
   });
 
   const send = useCallback(() => {

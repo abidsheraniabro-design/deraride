@@ -15,6 +15,7 @@ export type Ride = {
   distance_km: number | null;
   fare: number | null;
   fare_negotiable: boolean | null;
+  agreed_fare?: number | null;
   created_at: string;
   accepted_at?: string | null;
   completed_at?: string | null;

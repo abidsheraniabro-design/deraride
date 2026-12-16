@@ -1,22 +1,48 @@
-import { useEffect, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MapView } from '@/components/MapView';
-import { StarRating } from '@/components/StarRating';
+import { RatingModal } from '@/components/RatingModal';
+import { RideContactCard } from '@/components/RideContactCard';
 import { placeText } from '@/lib/contact';
+import { haversineKm, type Coordinates } from '@/lib/location';
+import { useRideLiveLocation } from '@/lib/rideLive';
+import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
-import { rideChannel } from '@/lib/realtime';
 import type { Ride } from '@/store/rideStore';
 import { useAuthStore } from '@/store/authStore';
 
+const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
+const STATUS_LABEL: Record<string, string> = {
+  pending: 'Finding a nearby driver…',
+  accepted: 'Driver accepted your ride',
+  arrived: 'Driver has arrived',
+  in_progress: 'Ride started',
+  completed: 'Ride completed',
+  cancelled: 'Ride cancelled',
+};
+
 export default function CustomerRide() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore(s => s.session?.user);
   const [ride, setRide] = useState<Ride>();
-  const [driver, setDriver] = useState<{ latitude: number; longitude: number }>();
-  const [stars, setStars] = useState(0);
-  const [rated, setRated] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [ratingOpen, setRatingOpen] = useState(false);
+  const [driverName, setDriverName] = useState('');
+  const [route, setRoute] = useState<Coordinates[]>([]);
+  const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
+  const lastStatus = useRef<string | null>(null);
+  const routeKey = useRef('');
 
   useEffect(() => {
     if (!id) return;
@@ -25,40 +51,106 @@ export default function CustomerRide() {
       .from('rides')
       .select('*')
       .eq('id', id)
-      .single()
+      .maybeSingle()
       .then(({ data }) => {
-        if (mounted) setRide((data as Ride) ?? undefined);
+        if (mounted) setRide((data as Ride | null) ?? undefined);
       });
-    const db = supabase
+    const channel = supabase
       .channel(`ride-db-${id}`)
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
-        p => {
-          if (mounted) setRide(p.new as Ride);
+        payload => {
+          if (mounted) setRide(payload.new as Ride);
         },
       )
       .subscribe();
-    const live = rideChannel(id)
-      .on('broadcast', { event: 'location' }, ({ payload }) => {
-        if (mounted) setDriver({ latitude: payload.lat, longitude: payload.lng });
-      })
-      .subscribe();
     return () => {
       mounted = false;
-      void supabase.removeChannel(db);
-      void supabase.removeChannel(live);
+      void supabase.removeChannel(channel);
     };
   }, [id]);
 
-  async function rate() {
-    if (!user || !ride?.driver_id || !stars) return;
-    const { error } = await supabase
-      .from('ratings')
-      .insert({ ride_id: id, rater_id: user.id, ratee_id: ride.driver_id, stars });
-    if (error) Alert.alert('Rating failed', error.message);
-    else setRated(true);
-  }
+  useEffect(() => {
+    if (!ride?.driver_id) {
+      setDriverName('');
+      return;
+    }
+    let mounted = true;
+    void supabase
+      .from('profiles')
+      .select('full_name')
+      .eq('id', ride.driver_id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (mounted) setDriverName(data?.full_name?.trim() || '');
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [ride?.driver_id]);
+
+  const isActive = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
+  const live = useRideLiveLocation({
+    rideId: id,
+    role: 'customer',
+    userId: user?.id,
+    driverId: ride?.driver_id ?? null,
+    active: isActive,
+  });
+
+  useEffect(() => {
+    if (!ride) return;
+    const previous = lastStatus.current;
+    lastStatus.current = ride.status;
+    if (ride.status === 'completed' && previous !== 'completed') setRatingOpen(true);
+  }, [ride]);
+
+  const pickup: Coordinates | null = ride
+    ? { latitude: ride.pickup_lat, longitude: ride.pickup_lng }
+    : null;
+  const drop: Coordinates | null =
+    ride && ride.drop_lat !== null && ride.drop_lng !== null
+      ? { latitude: ride.drop_lat, longitude: ride.drop_lng }
+      : null;
+
+  // Follow the driver towards pickup, then follow the trip route to the drop.
+  useEffect(() => {
+    if (!ride || !pickup || !live.driver) {
+      setRoute([]);
+      setRouteInfo(null);
+      routeKey.current = '';
+      return;
+    }
+    const target = ride.status === 'in_progress' ? drop : pickup;
+    if (!target) {
+      setRoute([]);
+      setRouteInfo(null);
+      return;
+    }
+    const origin = live.driver;
+    const key = [
+      ride.status,
+      origin.latitude.toFixed(2),
+      origin.longitude.toFixed(2),
+      target.latitude.toFixed(2),
+      target.longitude.toFixed(2),
+    ].join(':');
+    if (key === routeKey.current) return;
+    routeKey.current = key;
+    void routeBetween(origin, target)
+      .then(result => {
+        if (routeKey.current !== key) return;
+        setRoute(result.coordinates);
+        setRouteInfo({ km: result.distanceKm, minutes: result.durationMinutes });
+      })
+      .catch(() => {
+        if (routeKey.current !== key) return;
+        const km = haversineKm(origin, target);
+        setRoute([]);
+        setRouteInfo({ km, minutes: Math.max(1, Math.round(km / 0.45)) });
+      });
+  }, [ride, pickup, drop, live.driver]);
 
   async function cancelPending() {
     if (!ride || cancelling) return;
@@ -70,80 +162,374 @@ export default function CustomerRide() {
       .eq('status', 'pending');
     setCancelling(false);
     if (error) {
-      Alert.alert('Could not cancel ride', error.message);
+      console.log('[customer-ride] cancel failed', error.message);
       return;
     }
-    setRide(prev => (prev ? { ...prev, status: 'cancelled' } : prev));
+    setRide(previous => (previous ? { ...previous, status: 'cancelled' } : previous));
   }
 
-  if (!ride) return <Text style={{ padding: 20 }}>Loading ride…</Text>;
+  if (!ride) {
+    return (
+      <View style={[styles.screen, styles.center]}>
+        <ActivityIndicator color="#1f8a70" />
+        <Text style={styles.muted}>Loading ride…</Text>
+      </View>
+    );
+  }
 
-  const dropCoords =
-    ride.drop_lat !== null && ride.drop_lng !== null
-      ? { latitude: ride.drop_lat, longitude: ride.drop_lng }
-      : undefined;
-  const negotiable = Boolean(ride.fare_negotiable || ride.fare === null || !dropCoords);
+  const statusText = STATUS_LABEL[ride.status] || ride.status.replace('_', ' ');
+  const mapCenter = live.driver ?? pickup ?? undefined;
+  const distanceToPickup =
+    live.driver && pickup ? haversineKm(live.driver, pickup) : null;
 
   return (
-    <View style={{ flex: 1 }}>
-      <View style={{ height: '60%' }}>
-        <MapView
-          center={{ latitude: ride.pickup_lat, longitude: ride.pickup_lng }}
-          drop={dropCoords}
-          driver={driver}
-        />
+    <View style={styles.screen}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <Pressable
+          onPress={() => router.back()}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={styles.backBtn}
+        >
+          <Ionicons name="chevron-back" size={22} color="#0f172a" />
+        </Pressable>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>Your ride</Text>
+          <Text numberOfLines={1} style={styles.headerSubtitle}>
+            {statusText}
+          </Text>
+        </View>
       </View>
-      <View style={{ padding: 18, gap: 8 }}>
-        <Text style={{ fontSize: 24, fontWeight: '800' }}>{ride.status.replace('_', ' ')}</Text>
-        <Text>
-          Pickup: {placeText(ride.pickup_city, ride.pickup_address) || 'Not provided'}
+
+      <View style={styles.mapBox}>
+        {mapCenter ? (
+          <MapView
+            center={mapCenter}
+            pickup={pickup ?? undefined}
+            drop={drop ?? undefined}
+            driver={live.driver ?? undefined}
+            route={route.length > 1 ? route : undefined}
+            fit={false}
+            recenter
+          />
+        ) : null}
+        {ride.status === 'pending' && (
+          <View style={styles.pendingPill}>
+            <ActivityIndicator size="small" color="#1f8a70" />
+            <Text style={styles.pendingText}>Looking for a driver…</Text>
+          </View>
+        )}
+      </View>
+
+      <RideContactCard rideId={id} />
+
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.statusCard}>
+          <View style={[styles.statusDot, ride.status === 'completed' && styles.statusDone]} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.statusTitle}>{statusText}</Text>
+            <Text style={styles.statusBody}>
+              {ride.status === 'pending'
+                ? 'Drivers near you can see this request. You can chat to agree the fare.'
+                : ride.status === 'completed'
+                  ? 'Thanks for riding with Dera Ride. Please rate your driver.'
+                  : ride.status === 'cancelled'
+                    ? 'This ride was cancelled.'
+                    : live.driver
+                      ? distanceToPickup !== null && ride.status !== 'in_progress'
+                        ? `Driver is ${distanceToPickup.toFixed(1)} km from your pickup point.`
+                        : 'Your driver is sharing live location.'
+                      : 'Waiting for your driver to share live location…'}
+            </Text>
+            {isActive && routeInfo ? (
+              <Text style={styles.etaText}>
+                {ride.status === 'in_progress'
+                  ? `About ${routeInfo.minutes} min to drop · ${routeInfo.km.toFixed(1)} km`
+                  : `About ${routeInfo.minutes} min to pickup · ${routeInfo.km.toFixed(1)} km`}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.placeBox}>
+          <View style={styles.placeRow}>
+            <View style={[styles.dot, { backgroundColor: '#1f8a70' }]} />
+            <View style={styles.placeBody}>
+              <Text style={styles.placeLabel}>Pickup</Text>
+              <Text style={styles.placeText}>
+                {placeText(ride.pickup_city, ride.pickup_address) || 'Not provided'}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.placeDivider} />
+          <View style={styles.placeRow}>
+            <View style={[styles.dot, { backgroundColor: '#264653' }]} />
+            <View style={styles.placeBody}>
+              <Text style={styles.placeLabel}>Drop / Destination</Text>
+              <Text style={styles.placeText}>
+                {placeText(ride.drop_city, ride.drop_address) || 'Not provided'}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <Text style={styles.fareText}>
+          {ride.agreed_fare !== null && ride.agreed_fare !== undefined
+            ? `Agreed fare: PKR ${Number(ride.agreed_fare).toFixed(0)}`
+            : 'Fare: Negotiable in chat'}
         </Text>
-        <Text>
-          Drop: {placeText(ride.drop_city, ride.drop_address) || 'Not provided'}
+        <Text style={styles.fareHint}>
+          {ride.agreed_fare !== null && ride.agreed_fare !== undefined
+            ? 'This is the price recorded by your driver after your chat. Pay it directly as agreed.'
+            : `Chat with ${driverName || 'your driver'} to agree the price. Route distance is only an estimate.`}
         </Text>
-        <Text style={{ fontWeight: '700' }}>
-          {negotiable
-            ? 'Fare: Negotiable in chat'
-            : `Fare: PKR ${Number(ride.fare).toFixed(0)}${
-                ride.distance_km !== null ? ` · ${Number(ride.distance_km).toFixed(1)} km` : ''
-              }`}
-        </Text>
-        <Text>
-          {ride.status === 'pending'
-            ? 'Finding a nearby driver…'
-            : ride.status === 'completed'
-              ? 'Ride completed. Thanks for riding with Dera Ride.'
-              : ride.status === 'cancelled'
-                ? 'This ride was cancelled.'
-                : 'Your driver is on the way.'}
-        </Text>
+
         <Pressable
           onPress={() => router.push(`/(customer)/ride/${id}/chat`)}
-          style={{ padding: 14, backgroundColor: '#1f8a70', borderRadius: 9 }}
+          accessibilityRole="button"
+          accessibilityLabel="Open ride chat"
+          style={styles.chatBtn}
         >
-          <Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>Open chat</Text>
+          <Ionicons name="chatbubbles-outline" size={18} color="#ffffff" />
+          <Text style={styles.chatBtnText}>Open chat / negotiate</Text>
         </Pressable>
+
         {ride.status === 'pending' && (
           <Pressable
             disabled={cancelling}
             onPress={() => void cancelPending()}
-            style={{ padding: 13, backgroundColor: '#fee2e2', borderRadius: 9, opacity: cancelling ? 0.6 : 1 }}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel ride"
+            style={[styles.cancelBtn, cancelling && styles.disabled]}
           >
-            <Text style={{ textAlign: 'center', color: '#b91c1c', fontWeight: '700' }}>
-              {cancelling ? 'Cancelling…' : 'Cancel ride'}
-            </Text>
+            <Text style={styles.cancelText}>{cancelling ? 'Cancelling…' : 'Cancel ride'}</Text>
           </Pressable>
         )}
-        {ride.status === 'completed' && !rated && (
-          <>
-            <Text>Rate your driver</Text>
-            <StarRating value={stars} onChange={setStars} />
-            <Pressable onPress={rate} style={{ padding: 12, backgroundColor: '#f4a261', borderRadius: 9 }}>
-              <Text style={{ textAlign: 'center' }}>Submit rating</Text>
-            </Pressable>
-          </>
+
+        {ride.status === 'completed' && (
+          <Pressable
+            onPress={() => setRatingOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Rate your driver"
+            style={styles.rateBtn}
+          >
+            <Ionicons name="star" size={17} color="#b45309" />
+            <Text style={styles.rateText}>Rate your driver</Text>
+          </Pressable>
         )}
-      </View>
+      </ScrollView>
+
+      <RatingModal
+        visible={ratingOpen}
+        rideId={id}
+        driverId={ride.driver_id}
+        driverName={driverName}
+        onClose={() => setRatingOpen(false)}
+        onSubmitted={() => setRatingOpen(false)}
+      />
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+  },
+  center: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    backgroundColor: '#ffffff',
+  },
+  backBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#eef2f6',
+  },
+  headerTitle: {
+    color: '#0f172a',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  headerSubtitle: {
+    color: '#64748b',
+    fontSize: 12,
+    marginTop: 1,
+  },
+  mapBox: {
+    height: 240,
+    backgroundColor: '#e8eef3',
+  },
+  pendingPill: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderRadius: 20,
+    paddingVertical: 8,
+  },
+  pendingText: {
+    color: '#0f172a',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  content: {
+    padding: 16,
+    paddingBottom: 34,
+    gap: 12,
+  },
+  statusCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#ffffff',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#e2e8f0',
+  },
+  statusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: 5,
+    backgroundColor: '#22c55e',
+  },
+  statusDone: {
+    backgroundColor: '#1f8a70',
+  },
+  statusTitle: {
+    color: '#0f172a',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  statusBody: {
+    color: '#475569',
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 3,
+  },
+  etaText: {
+    color: '#1f8a70',
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginTop: 5,
+  },
+  placeBox: {
+    backgroundColor: '#ffffff',
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#e2e8f0',
+    paddingHorizontal: 12,
+  },
+  placeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+    paddingVertical: 10,
+  },
+  dot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: 4,
+  },
+  placeBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  placeLabel: {
+    color: '#64748b',
+    fontSize: 10.5,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  placeText: {
+    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 19,
+  },
+  placeDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#e2e8f0',
+  },
+  fareText: {
+    color: '#0f172a',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  fareHint: {
+    color: '#64748b',
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: -6,
+  },
+  chatBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: '#1f8a70',
+    borderRadius: 12,
+    paddingVertical: 14,
+  },
+  chatBtnText: {
+    color: '#ffffff',
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  cancelBtn: {
+    paddingVertical: 13,
+    borderRadius: 12,
+    backgroundColor: '#fee2e2',
+    alignItems: 'center',
+  },
+  cancelText: {
+    color: '#b91c1c',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  disabled: {
+    opacity: 0.6,
+  },
+  rateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 13,
+    borderRadius: 12,
+    backgroundColor: '#fff7ed',
+    borderWidth: 1,
+    borderColor: '#f4a261',
+  },
+  rateText: {
+    color: '#b45309',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  muted: {
+    color: '#64748b',
+    fontSize: 13,
+  },
+});

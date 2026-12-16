@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus, type AudioPlayer } from 'expo-audio';
+import { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatTime } from './ChatBubble';
 
@@ -26,6 +27,22 @@ export function VoiceBubble({
 }) {
   const player = useAudioPlayer(uri, { updateInterval: 200 });
   const status = useAudioPlayerStatus(player);
+  const busyRef = useRef(false);
+
+  // Never leave audio playing after this bubble unmounts.
+  useEffect(
+    () => () => {
+      if (activePlayer === player) {
+        try {
+          player.pause();
+        } catch {
+          // Player may already be released by the hook.
+        }
+        activePlayer = null;
+      }
+    },
+    [player],
+  );
 
   const total = status.duration || duration || 0;
   const current = Math.min(status.currentTime || 0, total || 0);
@@ -33,16 +50,34 @@ export function VoiceBubble({
   const playing = status.playing;
 
   async function toggle() {
-    if (playing) {
-      player.pause();
-      return;
+    if (busyRef.current) return;
+    busyRef.current = true;
+    try {
+      if (playing) {
+        player.pause();
+        return;
+      }
+      if (activePlayer && activePlayer !== player) {
+        const previous = activePlayer;
+        try {
+          previous.pause();
+          await previous.seekTo(0);
+        } catch {
+          // A removed/unloaded player cannot be rewound; move on to this one.
+        }
+      }
+      activePlayer = player;
+      try {
+        if (status.didJustFinish || (total > 0 && current >= total - 0.05)) {
+          await player.seekTo(0);
+        }
+        player.play();
+      } catch (error) {
+        console.log('[voice-bubble] playback failed', error);
+      }
+    } finally {
+      busyRef.current = false;
     }
-    if (activePlayer && activePlayer !== player) activePlayer.pause();
-    activePlayer = player;
-    if (status.didJustFinish || (total > 0 && current >= total - 0.05)) {
-      await player.seekTo(0);
-    }
-    player.play();
   }
 
   const ink = mine ? '#ffffff' : '#1f8a70';

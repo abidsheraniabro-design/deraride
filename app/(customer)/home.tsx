@@ -35,7 +35,6 @@ export default function Home() {
   const [locationError, setLocationError] = useState('');
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [distanceKm, setDistanceKm] = useState<number | null>(null);
-  const [fare, setFare] = useState<number | null>(null);
   const [routing, setRouting] = useState(false);
   const [booking, setBooking] = useState(false);
   const [cooldown, setCooldown] = useState(0);
@@ -116,8 +115,8 @@ export default function Home() {
     }
   }
 
-  // Route + estimated fare whenever both points have coordinates. A custom
-  // typed destination without coordinates keeps fare/distance empty (negotiable).
+  // Route + distance are still used for the map line and ETA. Price is always
+  // agreed in chat, so there is deliberately no auto-calculated fare here.
   useEffect(() => {
     const from = pickup.coords;
     const to = drop.coords;
@@ -126,29 +125,22 @@ export default function Home() {
     if (!from || !to) {
       setRoute([]);
       setDistanceKm(null);
-      setFare(null);
       setRouting(false);
       return;
     }
     setRouting(true);
-    setFare(null);
     setDistanceKm(null);
     void routeBetween(from, to)
       .then(result => {
         if (!mounted.current || routeSeq.current !== mine) return;
         setRoute(result.coordinates);
         setDistanceKm(result.distanceKm);
-        setFare(180 + result.distanceKm * 55);
       })
       .catch(error => {
         if (!mounted.current || routeSeq.current !== mine) return;
         setRoute([]);
         setDistanceKm(null);
-        setFare(null);
-        Alert.alert(
-          'Route unavailable',
-          error instanceof Error ? error.message : 'Please try another destination.',
-        );
+        console.log('[customer-home] route unavailable', error);
       })
       .finally(() => {
         if (mounted.current && routeSeq.current === mine) setRouting(false);
@@ -158,11 +150,11 @@ export default function Home() {
   const phoneOk = isValidPakistaniMobile(profile?.phone);
   const photoOk = Boolean(profile?.avatar_url);
   const profileComplete = phoneOk && photoOk;
-  const negotiable = Boolean(drop.address.trim()) && !drop.coords;
+  const hasCustomDrop = Boolean(drop.address.trim()) && !drop.coords;
   const mapCenter = pickup.coords ?? drop.coords ?? DEFAULT_MAP_CENTER;
 
   async function book() {
-    if (!user || booking || routing || cooldown > 0) return;
+    if (!user || booking || cooldown > 0) return;
     if (!pickup.coords) {
       Alert.alert(
         'Pickup required',
@@ -172,10 +164,6 @@ export default function Home() {
     }
     if (!drop.address.trim()) {
       Alert.alert('Destination required', 'Search an address, choose a city chip, or tap the map for your drop.');
-      return;
-    }
-    if (!negotiable && (fare === null || distanceKm === null)) {
-      Alert.alert('Route not ready', 'Wait for the route and fare to finish calculating.');
       return;
     }
     if (!profileComplete) {
@@ -204,9 +192,9 @@ export default function Home() {
         p_drop_lng: drop.coords ? drop.coords.longitude : null,
         p_drop_address: drop.address.trim(),
         p_drop_city: drop.city || null,
-        p_distance_km: negotiable ? null : distanceKm,
-        p_fare: negotiable ? null : fare,
-        p_fare_negotiable: negotiable,
+        p_distance_km: distanceKm,
+        p_fare: null,
+        p_fare_negotiable: true,
       });
       if (!mounted.current) return;
       if (error) {
@@ -218,7 +206,7 @@ export default function Home() {
           duplicate
             ? 'You already have a pending ride. Wait for a driver or cancel it before booking again.'
             : missingMigration
-              ? 'The database is missing the updated book_ride function. Run supabase/migrations/0006_ride_negotiation.sql in the Supabase SQL editor, then try again.'
+              ? 'The database is missing the updated book_ride function. Run supabase/migrations/0007_live_location_ratings.sql in the Supabase SQL editor, then try again.'
               : error.message,
         );
         return;
@@ -322,7 +310,7 @@ export default function Home() {
           onPickOnMap={() => setMapTarget('drop')}
           mapActive={mapTarget === 'drop'}
           placeholder="Where to? Search address or choose a city"
-          noCoordsHint="Custom destination without a pin — you can still book; fare will be negotiable in chat."
+          noCoordsHint="Custom destination without a pin — you can still book; fare is agreed in chat."
         />
 
         <View style={styles.summary}>
@@ -348,41 +336,34 @@ export default function Home() {
           </Text>
         </View>
 
-        {routing ? (
-          <Text style={styles.fareText}>Calculating fare…</Text>
-        ) : negotiable ? (
-          <Text style={styles.fareText}>Fare: Negotiable in chat</Text>
-        ) : fare !== null && distanceKm !== null ? (
-          <Text style={styles.fareText}>
-            Estimated fare: PKR {fare.toFixed(0)} · {distanceKm.toFixed(1)} km
-          </Text>
-        ) : null}
-        {negotiable ? (
-          <Text style={styles.negotiableHint}>
-            Custom destination without a map pin: you and the driver agree the fare in chat.
-          </Text>
-        ) : null}
+        <Text style={styles.fareText}>Fare: Negotiable in chat</Text>
+        <Text style={styles.negotiableHint}>
+          {hasCustomDrop
+            ? 'Custom destination without a map pin: you and the driver agree the fare in chat.'
+            : 'You and the driver agree the price in chat. The route distance is only an estimate.'}
+          {distanceKm !== null
+            ? ` Route distance: ${distanceKm.toFixed(1)} km.`
+            : routing
+              ? ' Calculating route distance…'
+              : ''}
+        </Text>
 
         <Pressable
-          disabled={booking || routing || cooldown > 0}
+          disabled={booking || cooldown > 0}
           onPress={() => void book()}
           accessibilityRole="button"
           accessibilityLabel="Book ride"
           style={[
             styles.bookBtn,
-            (booking || routing || cooldown > 0) && styles.bookBtnDisabled,
+            (booking || cooldown > 0) && styles.bookBtnDisabled,
           ]}
         >
           <Text style={styles.bookBtnText}>
             {booking
               ? 'Booking…'
-              : routing
-                ? 'Calculating route…'
-                : cooldown > 0
-                  ? `Please wait ${cooldown}s`
-                  : negotiable
-                    ? 'Book Ride · Fare negotiable'
-                    : 'Book Ride'}
+              : cooldown > 0
+                ? `Please wait ${cooldown}s`
+                : 'Book Ride · Fare negotiable'}
           </Text>
         </Pressable>
       </ScrollView>

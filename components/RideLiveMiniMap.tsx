@@ -1,0 +1,179 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { MapView } from './MapView';
+import { haversineKm, type Coordinates } from '@/lib/location';
+import { useRideLiveLocation } from '@/lib/rideLive';
+import { supabase } from '@/lib/supabase';
+import { useAuthStore } from '@/store/authStore';
+
+type RideRow = {
+  id: string;
+  status: string;
+  customer_id: string;
+  driver_id: string | null;
+  pickup_lat: number;
+  pickup_lng: number;
+  drop_lat: number | null;
+  drop_lng: number | null;
+};
+
+const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
+
+/**
+ * Expandable live-location mini-map for the ride chat. The customer shares
+ * their position and watches the driver; the driver shares their position and
+ * watches the customer. Hidden outside an active ride.
+ */
+export function RideLiveMiniMap({ rideId }: { rideId: string }) {
+  const user = useAuthStore(s => s.session?.user);
+  const [ride, setRide] = useState<RideRow | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!rideId || !user) return;
+    let mounted = true;
+    void supabase
+      .from('rides')
+      .select('id,status,customer_id,driver_id,pickup_lat,pickup_lng,drop_lat,drop_lng')
+      .eq('id', rideId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (mounted) setRide((data as RideRow | null) ?? null);
+      });
+    const channel = supabase
+      .channel(`ride-live-mini-${rideId}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
+        payload => {
+          if (!mounted) return;
+          const next = payload.new as Partial<RideRow>;
+          setRide(previous => (previous ? { ...previous, ...next } : (next as RideRow)));
+        },
+      )
+      .subscribe();
+    return () => {
+      mounted = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [rideId, user]);
+
+  const role = ride && user && ride.customer_id === user.id ? 'customer' : 'driver';
+  const active = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
+  const live = useRideLiveLocation({
+    rideId,
+    role,
+    userId: user?.id,
+    driverId: ride?.driver_id ?? null,
+    active: Boolean(active && ride),
+  });
+
+  const pickup = useMemo<Coordinates | null>(
+    () => (ride ? { latitude: ride.pickup_lat, longitude: ride.pickup_lng } : null),
+    [ride],
+  );
+  const drop = useMemo<Coordinates | null>(
+    () =>
+      ride && ride.drop_lat !== null && ride.drop_lng !== null
+        ? { latitude: ride.drop_lat, longitude: ride.drop_lng }
+        : null,
+    [ride],
+  );
+
+  if (!ride || !active || !user) return null;
+
+  const self = role === 'customer' ? live.customer : live.driver;
+  const other = role === 'customer' ? live.driver : live.customer;
+  const center = live.driver ?? pickup ?? self;
+  const distance =
+    role === 'customer' && live.driver && pickup
+      ? haversineKm(live.driver, pickup)
+      : role === 'driver' && live.customer && live.driver
+        ? haversineKm(live.driver, live.customer)
+        : null;
+  const statusText =
+    role === 'customer'
+      ? live.driver
+        ? `Driver ${distance !== null ? `${distance.toFixed(1)} km` : 'live'} · sharing your location`
+        : 'Waiting for driver live location…'
+      : live.customer
+        ? `Customer live${distance !== null ? ` · ${distance.toFixed(1)} km away` : ''}`
+        : 'Waiting for customer live location…';
+
+  return (
+    <View style={styles.wrap}>
+      <Pressable
+        onPress={() => setExpanded(value => !value)}
+        accessibilityRole="button"
+        accessibilityLabel={expanded ? 'Hide live location map' : 'Show live location map'}
+        style={styles.header}
+      >
+        <View style={styles.liveDot} />
+        <Ionicons name="navigate-outline" size={15} color="#1f8a70" />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>Live Location</Text>
+          <Text numberOfLines={1} style={styles.subtitle}>
+            {statusText}
+          </Text>
+        </View>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color="#64748b" />
+      </Pressable>
+
+      {expanded && center ? (
+        <View style={styles.mapBox}>
+          <MapView
+            center={center}
+            pickup={pickup ?? undefined}
+            drop={drop ?? undefined}
+            driver={live.driver ?? undefined}
+            customer={role === 'driver' ? (live.customer ?? undefined) : undefined}
+            fit={false}
+            recenter
+          />
+        </View>
+      ) : null}
+
+      {Boolean(live.error) && <Text style={styles.error}>{live.error}</Text>}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    backgroundColor: '#ffffff',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#d1d5db',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  liveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22c55e',
+  },
+  title: {
+    color: '#0f172a',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  subtitle: {
+    color: '#64748b',
+    fontSize: 10.5,
+  },
+  mapBox: {
+    height: 190,
+  },
+  error: {
+    color: '#b45309',
+    fontSize: 10.5,
+    paddingHorizontal: 12,
+    paddingBottom: 5,
+  },
+});

@@ -9,6 +9,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { initials, openExternalUrl, telUrl, whatsappUrl } from '@/lib/contact';
 import { cityFromAddress, getCachedCity } from '@/lib/geocoding';
+import { useRideLiveLocation } from '@/lib/rideLive';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 import { ImagePreviewModal } from './ImagePreviewModal';
@@ -42,12 +43,9 @@ type OtherCar = {
   car_photo_url: string | null;
 };
 
-type LiveRow = { lat: number; lng: number; updated_at: string | null };
 type Coords = { latitude: number; longitude: number };
 
 const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
-// A driver's live row older than this is ignored and the pickup point is used.
-const LIVE_STALE_MS = 10 * 60 * 1000;
 
 /**
  * Compact contact header shown above ride chat messages while a ride is active
@@ -61,10 +59,6 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   const [profile, setProfile] = useState<OtherProfile | null>(null);
   const [profileDone, setProfileDone] = useState(false);
   const [car, setCar] = useState<OtherCar | null>(null);
-  const [live, setLive] = useState<{ ready: boolean; coords: Coords | null }>({
-    ready: false,
-    coords: null,
-  });
   const [city, setCity] = useState('');
   const [cityLoading, setCityLoading] = useState(false);
   const [brokenAvatar, setBrokenAvatar] = useState('');
@@ -171,84 +165,28 @@ export function RideContactCard({ rideId }: { rideId: string }) {
     };
   }, [otherId, active, otherIsDriver]);
 
-  // ---- Driver live location (fallback: pickup point) ----
-  useEffect(() => {
-    if (!active || !otherIsDriver || !otherId) {
-      setLive({ ready: false, coords: null });
-      return;
-    }
-    let mounted = true;
-    setLive({ ready: false, coords: null });
+  // Shared two-way live location: the customer sees the driver's position and
+  // the driver sees the customer's position while the ride is active.
+  const liveState = useRideLiveLocation({
+    rideId,
+    role: viewerIsDriver ? 'driver' : 'customer',
+    userId: user?.id,
+    driverId: ride?.driver_id ?? null,
+    active: Boolean(ride && ACTIVE_STATUSES.includes(ride.status)),
+  });
+  const peerLive = otherIsDriver ? liveState.driver : liveState.customer;
 
-    const apply = (row: Partial<LiveRow> | null | undefined) => {
-      if (!mounted || !row) return;
-      const lat = Number(row.lat);
-      const lng = Number(row.lng);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-      if (lat === 0 && lng === 0) return;
-      if (row.updated_at) {
-        const at = new Date(row.updated_at).getTime();
-        if (Number.isFinite(at) && Date.now() - at > LIVE_STALE_MS) return;
-      }
-      setLive(prev => {
-        const same =
-          prev.coords &&
-          prev.coords.latitude === lat &&
-          prev.coords.longitude === lng;
-        if (same && prev.ready) return prev;
-        return { ready: true, coords: { latitude: lat, longitude: lng } };
-      });
-    };
-
-    void supabase
-      .from('drivers_live')
-      .select('lat,lng,updated_at')
-      .eq('driver_id', otherId)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!mounted) return;
-        if (error) console.log('[ride-contact] live location load failed', error.message);
-        if (data) apply(data as Partial<LiveRow>);
-        setLive(prev => ({ ready: true, coords: prev.coords }));
-      });
-
-    const channel = supabase
-      .channel(`ride-contact-live-${otherId}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'drivers_live', filter: `driver_id=eq.${otherId}` },
-        payload => {
-          if (payload.eventType === 'DELETE') {
-            if (mounted) setLive({ ready: true, coords: null });
-            return;
-          }
-          apply(payload.new as Partial<LiveRow>);
-        },
-      )
-      .subscribe();
-
-    return () => {
-      mounted = false;
-      void supabase.removeChannel(channel);
-    };
-  }, [active, otherIsDriver, otherId]);
-
-  // Where the other party is: driver live position, or the customer's pickup.
+  // Where the other party is: live position when available, pickup otherwise.
   const targetCoords = useMemo<Coords | null>(() => {
     if (!ride || !active) return null;
-    let source: Coords | null = null;
-    if (otherIsDriver) {
-      if (!live.ready) return null; // wait for the first live lookup before geocoding
-      source = live.coords ?? { latitude: ride.pickup_lat, longitude: ride.pickup_lng };
-    } else {
-      source = { latitude: ride.pickup_lat, longitude: ride.pickup_lng };
-    }
+    const source: Coords =
+      peerLive ?? { latitude: ride.pickup_lat, longitude: ride.pickup_lng };
     // ~100 m precision: avoids refetching for tiny GPS jitter.
     return {
       latitude: Number(source.latitude.toFixed(3)),
       longitude: Number(source.longitude.toFixed(3)),
     };
-  }, [ride, active, otherIsDriver, live]);
+  }, [ride, active, peerLive]);
 
   // ---- City name: Nominatim reverse geocode, cached 24h per ride + user ----
   useEffect(() => {
@@ -278,6 +216,8 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   if (!ride || !active || !otherId || !profileDone || !viewerIsParticipant) return null;
 
   const driverView = otherIsDriver;
+  // Symmetrical card: customer sees the driver card; driver sees the customer
+  // card (photo, name, phone, call/WhatsApp and pickup city) from profiles.
   const displayName =
     profile?.full_name?.trim() || (driverView ? 'Driver' : 'Customer');
   const phone = profile?.phone?.trim() || '';
@@ -292,7 +232,9 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   const plate = car?.number_plate?.trim() || '';
   const fallbackArea = cityFromAddress(ride.pickup_address || ride.drop_address);
   const locationText = city
-    ? `Location: ${city}`
+    ? peerLive
+      ? `${driverView ? 'Driver' : 'Customer'} live: ${city}`
+      : `Pickup area: ${city}`
     : fallbackArea
       ? `Pickup area: ${fallbackArea}`
       : cityLoading

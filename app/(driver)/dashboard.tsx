@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'rea
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { DriverRequestPopup } from '@/components/DriverRequestPopup';
+import { DriverScoreBadge } from '@/components/DriverScoreBadge';
 import { placeText } from '@/lib/contact';
 import { supabase } from '@/lib/supabase';
 import { getCurrentLocation, watchLocation, type Coordinates } from '@/lib/location';
@@ -73,6 +74,7 @@ export default function Dashboard() {
   const applyPendingRide = useCallback(
     (ride: Ride, showPopup: boolean) => {
       if (hiddenRef.current.has(ride.id)) return;
+      if (ride.status !== 'pending' || ride.driver_id) return;
       realtimeSeq.current += 1;
       const existing = latestByCustomer.current.get(ride.customer_id);
       if (existing && existing.id !== ride.id && rideTime(existing) > rideTime(ride)) {
@@ -188,7 +190,12 @@ export default function Dashboard() {
         { data: hideRows, error: hidesError },
       ] = await Promise.all([
         supabase.from('driver_profiles').select('is_online').eq('user_id', user.id).maybeSingle(),
-        supabase.from('rides').select('*').eq('status', 'pending').order('created_at', { ascending: false }),
+        supabase
+          .from('rides')
+          .select('*')
+          .eq('status', 'pending')
+          .is('driver_id', null)
+          .order('created_at', { ascending: false }),
         loadStoredHiddenIds(user.id),
         supabase.from('ride_hides').select('ride_id').eq('driver_id', user.id),
       ]);
@@ -316,10 +323,9 @@ export default function Dashboard() {
         <Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>{busy ? 'Updating…' : online ? 'Go Offline' : 'Go Online'}</Text>
       </Pressable>
       <Text style={{ color: online ? '#1f8a70' : '#64748b' }}>{online ? 'Online · sharing location every 5 seconds' : 'Offline · location is not shared'}</Text>
+      <DriverScoreBadge driverId={user.id} />
       <Text style={{ fontSize: 20, fontWeight: '700' }}>Incoming ride requests</Text>
       {loading ? <ActivityIndicator /> : rides.length === 0 ? <Text style={{ color: '#64748b' }}>No pending requests right now.</Text> : rides.map(ride => {
-        const negotiable =
-          Boolean(ride.fare_negotiable) || ride.fare === null || ride.drop_lat === null || ride.drop_lng === null;
         return <View key={ride.id} style={{ backgroundColor: 'white', padding: 14, borderRadius: 12, gap: 7 }}>
           <Text style={{ fontWeight: '700' }}>
             Pickup: {placeText(ride.pickup_city, ride.pickup_address) || 'Not provided'}
@@ -329,7 +335,7 @@ export default function Dashboard() {
           </Text>
           <Text style={{ color: '#475569' }}>
             {ride.distance_km !== null && ride.distance_km !== undefined ? `${Number(ride.distance_km).toFixed(1)} km · ` : ''}
-            {negotiable ? 'Fare: Negotiable in chat' : `PKR ${Number(ride.fare || 0).toFixed(0)}`}
+            Fare: Negotiable in chat
           </Text>
           <Pressable onPress={() => setIncoming(ride)} style={{ backgroundColor: '#1f8a70', padding: 11, borderRadius: 8 }}><Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>View request</Text></Pressable>
         </View>;

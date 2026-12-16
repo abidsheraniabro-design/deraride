@@ -1,67 +1,541 @@
-import { useEffect, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { MapView } from '@/components/MapView';
+import { RideContactCard } from '@/components/RideContactCard';
+import { placeText } from '@/lib/contact';
+import { haversineKm, type Coordinates } from '@/lib/location';
+import { useRideLiveLocation } from '@/lib/rideLive';
+import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
-import { createRideLocationBroadcaster, setDriverLive } from '@/lib/realtime';
-import { watchLocation } from '@/lib/location';
+import type { Ride } from '@/store/rideStore';
 import { useAuthStore } from '@/store/authStore';
+
+const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
+const STATUS_LABEL: Record<string, string> = {
+  accepted: 'Heading to pickup',
+  arrived: 'Waiting at pickup',
+  in_progress: 'Ride in progress',
+  completed: 'Ride completed',
+  cancelled: 'Ride cancelled',
+};
+
+const NEXT_ACTION: Record<string, string> = {
+  accepted: 'Mark arrived at pickup',
+  arrived: 'Start ride',
+  in_progress: 'Complete ride',
+};
 
 export default function DriverRide() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore(s => s.session?.user);
-  const [status, setStatus] = useState('accepted');
+  const [ride, setRide] = useState<Ride>();
+  const [updating, setUpdating] = useState(false);
+  const [agreedFare, setAgreedFare] = useState('');
+  const [savingFare, setSavingFare] = useState(false);
+  const [route, setRoute] = useState<Coordinates[]>([]);
+  const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
+  const routeKey = useRef('');
 
   useEffect(() => {
-    if (!user) return;
-    let cancelled = false;
-    let subscription: { remove: () => void } | undefined;
-    let broadcaster: { send: (payload: { lat: number; lng: number; heading?: number | null }) => Promise<void>; close: () => void } | undefined;
-    void (async () => {
-      try {
-        broadcaster = await createRideLocationBroadcaster(id);
-        if (cancelled) { broadcaster.close(); return; }
-        const watched = await watchLocation(async location => {
-          if (cancelled) return;
-          try {
-            await setDriverLive(user.id, location, true);
-            await broadcaster?.send({ lat: location.latitude, lng: location.longitude, heading: location.heading });
-          } catch (error) {
-            if (!cancelled) Alert.alert('Location update failed', error instanceof Error ? error.message : 'Realtime location unavailable.');
-          }
-        });
-        if (cancelled) watched.remove();
-        else subscription = watched;
-      } catch (error) {
-        if (!cancelled) Alert.alert('Location unavailable', error instanceof Error ? error.message : 'Realtime location unavailable.');
-      }
-    })();
+    if (!id) return;
+    let mounted = true;
+    void supabase
+      .from('rides')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (mounted) setRide((data as Ride | null) ?? undefined);
+      });
+    const channel = supabase
+      .channel(`driver-ride-db-${id}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
+        payload => {
+          if (mounted) setRide(payload.new as Ride);
+        },
+      )
+      .subscribe();
     return () => {
-      cancelled = true;
-      subscription?.remove();
-      broadcaster?.close();
+      mounted = false;
+      void supabase.removeChannel(channel);
     };
-  }, [id, user]);
+  }, [id]);
 
-  async function advance() {
-    if (!user) return;
-    const next = status === 'accepted' ? 'arrived' : status === 'arrived' ? 'in_progress' : 'completed';
-    const { error } = await supabase.from('rides')
-      .update({ status: next, ...(next === 'completed' ? { completed_at: new Date().toISOString() } : {}) })
-      .eq('id', id).eq('driver_id', user.id);
-    if (error) Alert.alert('Could not update ride', error.message);
-    else setStatus(next);
+  const isActive = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
+  const live = useRideLiveLocation({
+    rideId: id,
+    role: 'driver',
+    userId: user?.id,
+    driverId: ride?.driver_id ?? null,
+    active: isActive,
+  });
+
+  const pickup: Coordinates | null = ride
+    ? { latitude: ride.pickup_lat, longitude: ride.pickup_lng }
+    : null;
+  const drop: Coordinates | null =
+    ride && ride.drop_lat !== null && ride.drop_lng !== null
+      ? { latitude: ride.drop_lat, longitude: ride.drop_lng }
+      : null;
+
+  useEffect(() => {
+    setAgreedFare(
+      ride?.agreed_fare !== null && ride?.agreed_fare !== undefined
+        ? String(ride.agreed_fare)
+        : '',
+    );
+  }, [ride?.agreed_fare]);
+
+  useEffect(() => {
+    if (!ride || !pickup || !live.driver) {
+      setRoute([]);
+      setRouteInfo(null);
+      routeKey.current = '';
+      return;
+    }
+    const target = ride.status === 'in_progress' ? drop ?? pickup : pickup;
+    if (!target) return;
+    const origin = live.driver;
+    const key = [
+      ride.status,
+      origin.latitude.toFixed(2),
+      origin.longitude.toFixed(2),
+      target.latitude.toFixed(2),
+      target.longitude.toFixed(2),
+    ].join(':');
+    if (key === routeKey.current) return;
+    routeKey.current = key;
+    void routeBetween(origin, target)
+      .then(result => {
+        if (routeKey.current !== key) return;
+        setRoute(result.coordinates);
+        setRouteInfo({ km: result.distanceKm, minutes: result.durationMinutes });
+      })
+      .catch(() => {
+        if (routeKey.current !== key) return;
+        const km = haversineKm(origin, target);
+        setRoute([]);
+        setRouteInfo({ km, minutes: Math.max(1, Math.round(km / 0.45)) });
+      });
+  }, [ride, pickup, drop, live.driver]);
+
+  async function saveAgreedFare() {
+    if (!user || !ride || savingFare) return;
+    const value = Number(agreedFare.replace(/[^0-9.]/g, ''));
+    if (!Number.isFinite(value) || value <= 0) {
+      Alert.alert('Agreed fare', 'Enter the price you agreed with the customer in chat.');
+      return;
+    }
+    setSavingFare(true);
+    const { data, error } = await supabase
+      .from('rides')
+      .update({ agreed_fare: value })
+      .eq('id', ride.id)
+      .eq('driver_id', user.id)
+      .select('*')
+      .maybeSingle();
+    setSavingFare(false);
+    if (error) {
+      Alert.alert('Could not save the agreed fare', error.message);
+      return;
+    }
+    if (data) setRide(data as Ride);
+    Alert.alert('Agreed fare saved', `PKR ${value.toFixed(0)} is visible to the customer.`);
   }
 
-  if (!user) return <View style={{ flex: 1, padding: 20, justifyContent: 'center' }}><Text>Please sign in again.</Text></View>;
+  async function advance() {
+    if (!user || !ride || updating) return;
+    const current = ride.status;
+    const next =
+      current === 'accepted' ? 'arrived' : current === 'arrived' ? 'in_progress' : 'completed';
+    setUpdating(true);
+    const { data, error } = await supabase
+      .from('rides')
+      .update({
+        status: next,
+        ...(next === 'completed' ? { completed_at: new Date().toISOString() } : {}),
+      })
+      .eq('id', id)
+      .eq('driver_id', user.id)
+      .select('*')
+      .maybeSingle();
+    setUpdating(false);
+    if (error) {
+      Alert.alert('Could not update ride', error.message);
+      return;
+    }
+    if (data) setRide(data as Ride);
+  }
 
-  return <View style={{ flex: 1, padding: 20, gap: 18 }}>
-    <Text style={{ fontSize: 30, fontWeight: '800' }}>Active ride</Text>
-    <Text style={{ fontSize: 20 }}>Status: {status.replace('_', ' ')}</Text>
-    <Pressable onPress={() => router.push(`/(driver)/ride/${id}/chat`)} style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 10 }}>
-      <Text style={{ textAlign: 'center' }}>Open chat</Text>
-    </Pressable>
-    <Pressable onPress={advance} style={{ padding: 16, backgroundColor: '#1f8a70', borderRadius: 10 }}>
-      <Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>{status === 'accepted' ? 'Mark arrived' : status === 'arrived' ? 'Start ride' : 'Complete ride'}</Text>
-    </Pressable>
-  </View>;
+  if (!ride) {
+    return (
+      <View style={[styles.screen, styles.center]}>
+        <ActivityIndicator color="#1f8a70" />
+        <Text style={styles.muted}>Loading ride…</Text>
+      </View>
+    );
+  }
+
+  const mapCenter = live.driver ?? pickup ?? undefined;
+  const statusText = STATUS_LABEL[ride.status] || ride.status.replace('_', ' ');
+  const customerDistance =
+    live.driver && live.customer ? haversineKm(live.driver, live.customer) : null;
+
+  return (
+    <View style={styles.screen}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <Pressable
+          onPress={() => router.back()}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={styles.backBtn}
+        >
+          <Ionicons name="chevron-back" size={22} color="#0f172a" />
+        </Pressable>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>Active ride</Text>
+          <Text numberOfLines={1} style={styles.headerSubtitle}>
+            {statusText}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.mapBox}>
+        {mapCenter ? (
+          <MapView
+            center={mapCenter}
+            pickup={pickup ?? undefined}
+            drop={drop ?? undefined}
+            driver={live.driver ?? undefined}
+            customer={live.customer ?? undefined}
+            route={route.length > 1 ? route : undefined}
+            fit={false}
+            recenter
+          />
+        ) : null}
+      </View>
+
+      <RideContactCard rideId={id} />
+
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.statusCard}>
+          <View style={styles.statusDot} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.statusTitle}>{statusText}</Text>
+            <Text style={styles.statusBody}>
+              {ride.status === 'completed'
+                ? 'This ride is complete. Thanks for driving with Dera Ride.'
+                : live.customer
+                  ? customerDistance !== null
+                    ? `Customer live location is ${customerDistance.toFixed(2)} km away.`
+                    : 'Customer is sharing live location.'
+                  : 'Waiting for the customer to share live location…'}
+            </Text>
+            {isActive && routeInfo ? (
+              <Text style={styles.etaText}>
+                {ride.status === 'in_progress'
+                  ? `About ${routeInfo.minutes} min to drop · ${routeInfo.km.toFixed(1)} km`
+                  : `About ${routeInfo.minutes} min to pickup · ${routeInfo.km.toFixed(1)} km`}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.placeBox}>
+          <View style={styles.placeRow}>
+            <View style={[styles.dot, { backgroundColor: '#1f8a70' }]} />
+            <View style={styles.placeBody}>
+              <Text style={styles.placeLabel}>Pickup</Text>
+              <Text style={styles.placeText}>
+                {placeText(ride.pickup_city, ride.pickup_address) || 'Not provided'}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.placeDivider} />
+          <View style={styles.placeRow}>
+            <View style={[styles.dot, { backgroundColor: '#264653' }]} />
+            <View style={styles.placeBody}>
+              <Text style={styles.placeLabel}>Drop / Destination</Text>
+              <Text style={styles.placeText}>
+                {placeText(ride.drop_city, ride.drop_address) || 'Not provided'}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <Text style={styles.fareText}>
+          {ride.agreed_fare !== null && ride.agreed_fare !== undefined
+            ? `Agreed fare: PKR ${Number(ride.agreed_fare).toFixed(0)}`
+            : 'Fare: Negotiable in chat'}
+        </Text>
+        <Text style={styles.fareHint}>
+          Agree the price with the customer in chat, then record it here if you want a shared
+          receipt in the app. Booking never waits for a fare.
+        </Text>
+        {isActive || ride.status === 'completed' ? (
+          <View style={styles.agreeRow}>
+            <TextInput
+              value={agreedFare}
+              onChangeText={setAgreedFare}
+              keyboardType="numeric"
+              placeholder="Agreed fare (PKR)"
+              placeholderTextColor="#94a3b8"
+              style={styles.agreeInput}
+              accessibilityLabel="Agreed fare in Pakistani rupees"
+            />
+            <Pressable
+              disabled={savingFare}
+              onPress={() => void saveAgreedFare()}
+              accessibilityRole="button"
+              accessibilityLabel="Save agreed fare"
+              style={[styles.agreeBtn, savingFare && styles.disabled]}
+            >
+              {savingFare ? (
+                <ActivityIndicator color="#ffffff" size="small" />
+              ) : (
+                <Text style={styles.agreeBtnText}>Save</Text>
+              )}
+            </Pressable>
+          </View>
+        ) : null}
+
+        <Pressable
+          onPress={() => router.push(`/(driver)/ride/${id}/chat`)}
+          accessibilityRole="button"
+          accessibilityLabel="Open ride chat"
+          style={styles.chatBtn}
+        >
+          <Ionicons name="chatbubbles-outline" size={18} color="#1f8a70" />
+          <Text style={styles.chatBtnText}>Open chat / negotiate</Text>
+        </Pressable>
+
+        {NEXT_ACTION[ride.status] ? (
+          <Pressable
+            disabled={updating}
+            onPress={() => void advance()}
+            accessibilityRole="button"
+            accessibilityLabel={NEXT_ACTION[ride.status]}
+            style={[styles.primaryBtn, updating && styles.disabled]}
+          >
+            {updating ? (
+              <ActivityIndicator color="#ffffff" />
+            ) : (
+              <Text style={styles.primaryText}>{NEXT_ACTION[ride.status]}</Text>
+            )}
+          </Pressable>
+        ) : null}
+      </ScrollView>
+    </View>
+  );
 }
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+  },
+  center: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    backgroundColor: '#ffffff',
+  },
+  backBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#eef2f6',
+  },
+  headerTitle: {
+    color: '#0f172a',
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  headerSubtitle: {
+    color: '#64748b',
+    fontSize: 12,
+    marginTop: 1,
+  },
+  mapBox: {
+    height: 240,
+    backgroundColor: '#e8eef3',
+  },
+  content: {
+    padding: 16,
+    paddingBottom: 34,
+    gap: 12,
+  },
+  statusCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#ffffff',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#e2e8f0',
+  },
+  statusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: 5,
+    backgroundColor: '#22c55e',
+  },
+  statusTitle: {
+    color: '#0f172a',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  statusBody: {
+    color: '#475569',
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 3,
+  },
+  etaText: {
+    color: '#1f8a70',
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginTop: 5,
+  },
+  placeBox: {
+    backgroundColor: '#ffffff',
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#e2e8f0',
+    paddingHorizontal: 12,
+  },
+  placeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+    paddingVertical: 10,
+  },
+  dot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: 4,
+  },
+  placeBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  placeLabel: {
+    color: '#64748b',
+    fontSize: 10.5,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  placeText: {
+    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 19,
+  },
+  placeDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#e2e8f0',
+  },
+  fareText: {
+    color: '#0f172a',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  fareHint: {
+    color: '#64748b',
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: -6,
+  },
+  agreeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  agreeInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#0f172a',
+    backgroundColor: '#ffffff',
+  },
+  agreeBtn: {
+    backgroundColor: '#1f8a70',
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    minWidth: 72,
+    alignItems: 'center',
+  },
+  agreeBtnText: {
+    color: '#ffffff',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  chatBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: '#eef7f4',
+    borderWidth: 1,
+    borderColor: '#1f8a70',
+    borderRadius: 12,
+    paddingVertical: 14,
+  },
+  chatBtnText: {
+    color: '#1f8a70',
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  primaryBtn: {
+    backgroundColor: '#1f8a70',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  primaryText: {
+    color: '#ffffff',
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  disabled: {
+    opacity: 0.65,
+  },
+  muted: {
+    color: '#64748b',
+    fontSize: 13,
+  },
+});

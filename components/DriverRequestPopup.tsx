@@ -46,8 +46,9 @@ type Props = {
 
 /**
  * Driver incoming ride request sheet. Always shows full Pickup + Drop details,
- * customer avatar/name/phone (Call + WhatsApp), distance/fare and the three
+ * customer avatar/name/phone (Call + WhatsApp), distances and the three
  * actions: Accept, Chat / Negotiate and Hide / Skip (hides only for this driver).
+ * The price is always agreed in chat, so no auto fare is shown.
  */
 export function DriverRequestPopup({
   ride,
@@ -110,12 +111,6 @@ export function DriverRequestPopup({
   const avatarOk = Boolean(avatarUrl) && brokenAvatar !== avatarUrl;
   const pickupText = placeText(ride.pickup_city, ride.pickup_address) || 'Not provided';
   const dropText = placeText(ride.drop_city, ride.drop_address) || 'Not provided';
-  const fareNegotiable =
-    Boolean(ride.fare_negotiable) ||
-    ride.fare === null ||
-    ride.fare === undefined ||
-    ride.drop_lat === null ||
-    ride.drop_lng === null;
   const tripDistanceKm =
     ride.distance_km === null || ride.distance_km === undefined
       ? null
@@ -250,7 +245,7 @@ export function DriverRequestPopup({
                 </View>
               </View>
 
-              {/* Distance + fare */}
+              {/* Distances only: the fare is negotiated in chat. */}
               <View style={styles.metaRow}>
                 <View style={styles.metaChip}>
                   <Ionicons name="navigate-outline" size={13} color="#1f8a70" />
@@ -267,11 +262,7 @@ export function DriverRequestPopup({
                   </Text>
                 </View>
               </View>
-              <Text style={styles.fareText}>
-                {fareNegotiable
-                  ? 'Fare: Negotiable in chat'
-                  : `Fare: PKR ${Number(ride.fare).toFixed(0)}`}
-              </Text>
+              <Text style={styles.fareText}>Fare: Negotiable in chat</Text>
 
               {outOfRange && (
                 <Text style={styles.rangeNote}>
