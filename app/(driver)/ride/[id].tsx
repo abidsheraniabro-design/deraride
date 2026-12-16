@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  findNodeHandle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -16,6 +20,7 @@ import { MapView } from '@/components/MapView';
 import { RideContactCard } from '@/components/RideContactCard';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
+import { cancelRide, releaseRide } from '@/lib/rideActions';
 import { useRideLiveLocation } from '@/lib/rideLive';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
@@ -43,11 +48,32 @@ export default function DriverRide() {
   const user = useAuthStore(s => s.session?.user);
   const [ride, setRide] = useState<Ride>();
   const [updating, setUpdating] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [agreedFare, setAgreedFare] = useState('');
   const [savingFare, setSavingFare] = useState(false);
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
   const routeKey = useRef('');
+  const scrollRef = useRef<ScrollView>(null);
+  const fareInputRef = useRef<TextInput>(null);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (focusTimer.current) clearTimeout(focusTimer.current);
+    },
+    [],
+  );
+
+  function scrollFareInputAboveKeyboard() {
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => {
+      const node = findNodeHandle(fareInputRef.current);
+      if (node != null) {
+        scrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(node, 150, true);
+      }
+    }, 280);
+  }
 
   useEffect(() => {
     if (!id) return;
@@ -158,6 +184,66 @@ export default function DriverRide() {
     Alert.alert('Agreed fare saved', `PKR ${value.toFixed(0)} is visible to the customer.`);
   }
 
+  async function cancelActiveRide() {
+    if (!user || !ride || cancelling) return;
+    setCancelling(true);
+    const { error } = await cancelRide(ride.id, 'driver_cancelled');
+    setCancelling(false);
+    if (error) {
+      Alert.alert('Could not cancel ride', error);
+      return;
+    }
+    setRide(previous =>
+      previous
+        ? { ...previous, status: 'cancelled', cancelled_at: new Date().toISOString() }
+        : previous,
+    );
+  }
+
+  async function releaseActiveRide() {
+    if (!user || !ride || cancelling) return;
+    setCancelling(true);
+    const { error } = await releaseRide(ride.id, user.id);
+    setCancelling(false);
+    if (error) {
+      Alert.alert('Could not release ride', error);
+      return;
+    }
+    setRide(previous =>
+      previous
+        ? { ...previous, status: 'pending', driver_id: null, accepted_at: null }
+        : previous,
+    );
+    Alert.alert('Ride released', 'This request is back in the pending pool for other drivers.');
+  }
+
+  function confirmCancelOrRelease() {
+    if (!ride || cancelling) return;
+    const canRelease = ride.status === 'accepted' || ride.status === 'arrived';
+    Alert.alert(
+      canRelease ? 'Cancel or release this ride?' : 'Cancel this active ride?',
+      canRelease
+        ? 'Release returns the request to the pending pool for other drivers. Cancel ends the ride for the customer too.'
+        : 'The customer will be notified immediately and the ride will be cancelled.',
+      [
+        { text: 'Keep ride', style: 'cancel' },
+        ...(canRelease
+          ? [
+              {
+                text: 'Release to pending',
+                onPress: () => void releaseActiveRide(),
+              },
+            ]
+          : []),
+        {
+          text: 'Cancel ride',
+          style: 'destructive' as const,
+          onPress: () => void cancelActiveRide(),
+        },
+      ],
+    );
+  }
+
   async function advance() {
     if (!user || !ride || updating) return;
     const current = ride.status;
@@ -233,7 +319,19 @@ export default function DriverRide() {
 
       <RideContactCard rideId={id} />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={0}
+      >
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 34 }]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          onScrollBeginDrag={Keyboard.dismiss}
+        >
         <View style={styles.statusCard}>
           <View style={styles.statusDot} />
           <View style={{ flex: 1 }}>
@@ -291,8 +389,10 @@ export default function DriverRide() {
         {isActive || ride.status === 'completed' ? (
           <View style={styles.agreeRow}>
             <TextInput
+              ref={fareInputRef}
               value={agreedFare}
               onChangeText={setAgreedFare}
+              onFocus={scrollFareInputAboveKeyboard}
               keyboardType="numeric"
               placeholder="Agreed fare (PKR)"
               placeholderTextColor="#94a3b8"
@@ -340,7 +440,26 @@ export default function DriverRide() {
             )}
           </Pressable>
         ) : null}
-      </ScrollView>
+
+        {isActive ? (
+          <Pressable
+            disabled={cancelling}
+            onPress={confirmCancelOrRelease}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel or release this ride"
+            style={[styles.cancelBtn, cancelling && styles.disabled]}
+          >
+            <Text style={styles.cancelText}>
+              {cancelling
+                ? 'Working…'
+                : ride.status === 'accepted' || ride.status === 'arrived'
+                  ? 'Cancel / Release Ride'
+                  : 'Cancel Ride'}
+            </Text>
+          </Pressable>
+        ) : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }
@@ -529,6 +648,17 @@ const styles = StyleSheet.create({
   primaryText: {
     color: '#ffffff',
     fontSize: 14.5,
+    fontWeight: '800',
+  },
+  cancelBtn: {
+    paddingVertical: 13,
+    borderRadius: 12,
+    backgroundColor: '#fee2e2',
+    alignItems: 'center',
+  },
+  cancelText: {
+    color: '#b91c1c',
+    fontSize: 14,
     fontWeight: '800',
   },
   disabled: {

@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { DriverOnlinePanel } from '@/components/DriverOnlinePanel';
 import { DriverRequestPopup } from '@/components/DriverRequestPopup';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
+import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
 import { placeText } from '@/lib/contact';
+import { cancelRide, releaseRide } from '@/lib/rideActions';
 import { supabase } from '@/lib/supabase';
 import { getCurrentLocation, watchLocation, type Coordinates } from '@/lib/location';
 import { setDriverLive } from '@/lib/realtime';
@@ -51,6 +56,7 @@ async function saveStoredHiddenIds(userId: string, ids: Set<string>) {
 
 export default function Dashboard() {
   const user = useAuthStore(s => s.session?.user);
+  const insets = useSafeAreaInsets();
   const [online, setOnline] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -58,6 +64,12 @@ export default function Dashboard() {
   const [incoming, setIncomingState] = useState<Ride | null>(null);
   const [accepting, setAccepting] = useState(false);
   const [driverCoords, setDriverCoords] = useState<Coordinates | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [updatingRide, setUpdatingRide] = useState(false);
+  const [cancellingRide, setCancellingRide] = useState(false);
+  const [savingFare, setSavingFare] = useState(false);
+  const { ride: activeRide, setRide: setActiveRide, refresh: refreshActiveRide } =
+    useDriverActiveRide(user?.id);
   const seenRideIds = useRef(new Set<string>());
   const incomingRef = useRef<Ride | null>(null);
   const latestByCustomer = useRef(new Map<string, Ride>());
@@ -296,22 +308,118 @@ export default function Dashboard() {
     setAccepting(false);
     if (error) { Alert.alert('Could not accept ride', error.message); return; }
     setIncoming(null);
+    setPanelOpen(false);
     removePendingRide(ride.id);
     if (!data) {
       Alert.alert('Request no longer available', 'Another driver may have accepted it.');
       return;
     }
+    void refreshActiveRide();
     router.push(`/(driver)/ride/${ride.id}`);
   }
 
   function chatRide(ride: Ride) {
     setIncoming(null);
+    setPanelOpen(false);
     router.push(`/(driver)/ride/${ride.id}/chat`);
   }
 
+  async function advanceActiveRide(ride: Ride) {
+    if (!user || updatingRide) return;
+    const next =
+      ride.status === 'accepted' ? 'arrived' : ride.status === 'arrived' ? 'in_progress' : 'completed';
+    setUpdatingRide(true);
+    const { data, error } = await supabase
+      .from('rides')
+      .update({
+        status: next,
+        ...(next === 'completed' ? { completed_at: new Date().toISOString() } : {}),
+      })
+      .eq('id', ride.id)
+      .eq('driver_id', user.id)
+      .select('*')
+      .maybeSingle();
+    setUpdatingRide(false);
+    if (error) {
+      Alert.alert('Could not update ride', error.message);
+      return;
+    }
+    if (next === 'completed') {
+      setActiveRide(null);
+      setPanelOpen(false);
+      Alert.alert('Ride completed', 'The customer can now rate you.');
+      return;
+    }
+    if (data) setActiveRide(data as Ride);
+    else void refreshActiveRide();
+  }
+
+  async function cancelActiveRide(ride: Ride) {
+    if (!user || cancellingRide) return;
+    setCancellingRide(true);
+    const { error } = await cancelRide(ride.id, 'driver_cancelled');
+    setCancellingRide(false);
+    if (error) {
+      Alert.alert('Could not cancel ride', error);
+      return;
+    }
+    setActiveRide(null);
+    setPanelOpen(false);
+  }
+
+  async function releaseActiveRide(ride: Ride) {
+    if (!user || cancellingRide) return;
+    setCancellingRide(true);
+    const { error } = await releaseRide(ride.id, user.id);
+    setCancellingRide(false);
+    if (error) {
+      Alert.alert('Could not release ride', error);
+      return;
+    }
+    setActiveRide(null);
+    Alert.alert('Ride released', 'The request is back in the pending pool for other drivers.');
+  }
+
+  async function saveActiveFare(ride: Ride, value: number) {
+    if (!user || savingFare) return;
+    setSavingFare(true);
+    const { data, error } = await supabase
+      .from('rides')
+      .update({ agreed_fare: value })
+      .eq('id', ride.id)
+      .eq('driver_id', user.id)
+      .select('*')
+      .maybeSingle();
+    setSavingFare(false);
+    if (error) {
+      Alert.alert('Could not save agreed fare', error.message);
+      return;
+    }
+    if (data) setActiveRide(data as Ride);
+    Alert.alert('Agreed fare saved', `PKR ${value.toFixed(0)} is visible to the customer.`);
+  }
+
+  const activeStatusLabel = activeRide
+    ? ({ accepted: 'Heading to pickup', arrived: 'At pickup', in_progress: 'In progress' }[
+        activeRide.status
+      ] ?? activeRide.status.replace('_', ' '))
+    : '';
+  const bubbleTitle = activeRide
+    ? `Active Ride · ${activeStatusLabel}`
+    : rides.length > 0
+      ? `Pending Requests: ${rides.length}`
+      : 'Searching for requests…';
+  const bubbleSubtitle = activeRide
+    ? 'Tap for ride actions, fare and requests'
+    : rides.length > 0
+      ? 'Tap to review nearby pending requests'
+      : online
+        ? 'Waiting for nearby ride requests'
+        : 'You are offline';
+
   if (!user) return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}><Text>Please sign in again.</Text></View>;
   return <View style={{ flex: 1, backgroundColor: '#f8fafc' }}>
-    <ScrollView contentContainerStyle={{ padding: 20, gap: 14 }}>
+    <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 130, gap: 14 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <Text style={{ fontSize: 28, fontWeight: '800' }}>Driver dashboard</Text>
         <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -342,6 +450,55 @@ export default function Dashboard() {
       })}
     </ScrollView>
 
+    {online || activeRide ? (
+      <Pressable
+        onPress={() => setPanelOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel={`${bubbleTitle}. ${bubbleSubtitle}`}
+        style={[styles.bubble, { bottom: Math.max(insets.bottom, 10) + 12 }]}
+      >
+        <View
+          style={[
+            styles.bubbleDot,
+            { backgroundColor: activeRide ? '#f59e0b' : rides.length > 0 ? '#1f8a70' : '#94a3b8' },
+          ]}
+        />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={styles.bubbleTitle}>
+            {bubbleTitle}
+          </Text>
+          <Text numberOfLines={1} style={styles.bubbleSubtitle}>
+            {bubbleSubtitle}
+          </Text>
+        </View>
+        <Ionicons name="chevron-up" size={18} color="#ffffff" />
+      </Pressable>
+    ) : null}
+
+    <DriverOnlinePanel
+      visible={panelOpen}
+      online={online}
+      activeRide={activeRide}
+      pendingRides={rides}
+      driverCoords={driverCoords}
+      accepting={accepting}
+      updating={updatingRide}
+      cancelling={cancellingRide}
+      savingFare={savingFare}
+      onClose={() => setPanelOpen(false)}
+      onAccept={ride => void acceptRide(ride)}
+      onChat={chatRide}
+      onHide={hideRide}
+      onOpenRide={ride => {
+        setPanelOpen(false);
+        router.push(`/(driver)/ride/${ride.id}`);
+      }}
+      onAdvance={ride => void advanceActiveRide(ride)}
+      onCancel={ride => void cancelActiveRide(ride)}
+      onRelease={ride => void releaseActiveRide(ride)}
+      onSaveFare={(ride, value) => void saveActiveFare(ride, value)}
+    />
+
     <DriverRequestPopup
       ride={incoming}
       driverCoords={driverCoords}
@@ -354,3 +511,38 @@ export default function Dashboard() {
     />
   </View>;
 }
+
+const styles = StyleSheet.create({
+  bubble: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#0f172a',
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    elevation: 10,
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+  },
+  bubbleDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  bubbleTitle: {
+    color: '#ffffff',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  bubbleSubtitle: {
+    color: '#cbd5e1',
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+});

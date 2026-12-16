@@ -1,6 +1,18 @@
-import { useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+  findNodeHandle,
+} from 'react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { isValidPakistaniMobile, normalizePhoneInput } from '@/lib/contact';
 import {
@@ -22,6 +34,10 @@ type FailureStage =
 
 export default function Onboarding() {
   const user = useAuthStore(s => s.session?.user)!;
+  const insets = useSafeAreaInsets();
+  const scrollRef = useRef<ScrollView>(null);
+  const inputRefs = useRef<Record<string, TextInput | null>>({});
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [form, setForm] = useState({
     phone: '',
     car_model: '',
@@ -34,6 +50,23 @@ export default function Onboarding() {
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(
+    () => () => {
+      if (focusTimer.current) clearTimeout(focusTimer.current);
+    },
+    [],
+  );
+
+  function scrollInputAboveKeyboard(key: string) {
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => {
+      const node = findNodeHandle(inputRefs.current[key]);
+      if (node != null) {
+        scrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(node, 120, true);
+      }
+    }, 280);
+  }
 
   function reportFailure(label: FailureStage, error: unknown) {
     const detail = describeError(error);
@@ -174,64 +207,80 @@ export default function Onboarding() {
   }
 
   return (
-    <ScrollView contentContainerStyle={{ padding: 20, gap: 10 }}>
-      <Text style={{ fontSize: 28, fontWeight: '800' }}>Driver setup</Text>
-      {Object.entries(form).map(([key, value]) => (
-        <TextInput
-          key={key}
-          value={value}
-          onChangeText={v => setForm(f => ({ ...f, [key]: v }))}
-          keyboardType={key === 'car_year' ? 'numeric' : 'default'}
-          placeholder={key.replace('_', ' ')}
-          style={{ borderWidth: 1, borderColor: '#cbd5e1', padding: 12, borderRadius: 9 }}
-        />
-      ))}
-      <Pressable
-        onPress={() => pick(setCar, 'Car photo')}
-        style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9 }}
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: '#f8fafc' }}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={0}
+    >
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 30, gap: 10 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        onScrollBeginDrag={Keyboard.dismiss}
       >
-        <Text>{car ? 'Change Car Photo' : 'Add Car Photo'} (required)</Text>
-      </Pressable>
-      <Text style={{ color: '#64748b' }}>{car ? 'Car photo selected' : 'No car photo selected'}</Text>
-      <Pressable
-        onPress={() => pick(setAvatar, 'Profile photo')}
-        style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9 }}
-      >
-        <Text>{avatar ? 'Change Profile Photo' : 'Add Profile Photo'} (required)</Text>
-      </Pressable>
-      <Text style={{ color: '#64748b' }}>
-        {avatar ? 'Profile photo selected' : 'No profile photo selected'}
-      </Text>
-      {Boolean(errorMessage) && (
-        <View
-          style={{
-            padding: 12,
-            borderRadius: 9,
-            backgroundColor: '#fee2e2',
-            borderWidth: 1,
-            borderColor: '#fecaca',
-          }}
+        <Text style={{ fontSize: 28, fontWeight: '800' }}>Driver setup</Text>
+        {Object.entries(form).map(([key, value]) => (
+          <TextInput
+            key={key}
+            ref={el => {
+              inputRefs.current[key] = el;
+            }}
+            value={value}
+            onChangeText={v => setForm(f => ({ ...f, [key]: v }))}
+            onFocus={() => scrollInputAboveKeyboard(key)}
+            keyboardType={key === 'car_year' ? 'numeric' : 'default'}
+            placeholder={key.replace('_', ' ')}
+            style={{ borderWidth: 1, borderColor: '#cbd5e1', padding: 12, borderRadius: 9 }}
+          />
+        ))}
+        <Pressable
+          onPress={() => pick(setCar, 'Car photo')}
+          style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9 }}
         >
-          <Text style={{ color: '#991b1b', fontWeight: '700', marginBottom: 4 }}>
-            Could not save driver profile
-          </Text>
-          <Text selectable style={{ color: '#991b1b' }}>
-            {errorMessage}
-          </Text>
-        </View>
-      )}
-      {busy && Boolean(stage) && (
-        <Text style={{ color: '#1f8a70', fontWeight: '600' }}>{stage}</Text>
-      )}
-      <Pressable
-        onPress={() => void save()}
-        disabled={busy}
-        style={{ padding: 15, backgroundColor: '#1f8a70', borderRadius: 9, opacity: busy ? 0.7 : 1 }}
-      >
-        <Text style={{ textAlign: 'center', color: 'white', fontWeight: '700' }}>
-          {busy ? stage || 'Saving…' : 'Save and continue'}
+          <Text>{car ? 'Change Car Photo' : 'Add Car Photo'} (required)</Text>
+        </Pressable>
+        <Text style={{ color: '#64748b' }}>{car ? 'Car photo selected' : 'No car photo selected'}</Text>
+        <Pressable
+          onPress={() => pick(setAvatar, 'Profile photo')}
+          style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9 }}
+        >
+          <Text>{avatar ? 'Change Profile Photo' : 'Add Profile Photo'} (required)</Text>
+        </Pressable>
+        <Text style={{ color: '#64748b' }}>
+          {avatar ? 'Profile photo selected' : 'No profile photo selected'}
         </Text>
-      </Pressable>
-    </ScrollView>
+        {Boolean(errorMessage) && (
+          <View
+            style={{
+              padding: 12,
+              borderRadius: 9,
+              backgroundColor: '#fee2e2',
+              borderWidth: 1,
+              borderColor: '#fecaca',
+            }}
+          >
+            <Text style={{ color: '#991b1b', fontWeight: '700', marginBottom: 4 }}>
+              Could not save driver profile
+            </Text>
+            <Text selectable style={{ color: '#991b1b' }}>
+              {errorMessage}
+            </Text>
+          </View>
+        )}
+        {busy && Boolean(stage) && (
+          <Text style={{ color: '#1f8a70', fontWeight: '600' }}>{stage}</Text>
+        )}
+        <Pressable
+          onPress={() => void save()}
+          disabled={busy}
+          style={{ padding: 15, backgroundColor: '#1f8a70', borderRadius: 9, opacity: busy ? 0.7 : 1 }}
+        >
+          <Text style={{ textAlign: 'center', color: 'white', fontWeight: '700' }}>
+            {busy ? stage || 'Saving…' : 'Save and continue'}
+          </Text>
+        </Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }

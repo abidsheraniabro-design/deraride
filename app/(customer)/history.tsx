@@ -1,2 +1,233 @@
-import { useEffect,useState } from 'react';import { FlatList,Text,View } from 'react-native';import { RideCard } from '@/components/RideCard';import { supabase } from '@/lib/supabase';import { useAuthStore } from '@/store/authStore';import type { Ride } from '@/store/rideStore';
-export default function History(){const user=useAuthStore(s=>s.session?.user);const [rides,setRides]=useState<Ride[]>([]);useEffect(()=>{if(user)supabase.from('rides').select('*').eq('customer_id',user.id).order('created_at',{ascending:false}).then(({data})=>setRides((data||[]) as Ride[]))},[user]);return <View style={{flex:1,padding:16,backgroundColor:'#f8fafc'}}><Text style={{fontSize:28,fontWeight:'800',marginBottom:14}}>Ride history</Text><FlatList data={rides} keyExtractor={r=>r.id} renderItem={({item})=><RideCard ride={item}/>} ListEmptyComponent={<Text>No rides yet.</Text>}/></View>}
+import { useCallback, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { router, useFocusEffect } from 'expo-router';
+import { RideCard } from '@/components/RideCard';
+import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
+import { supabase } from '@/lib/supabase';
+import { useAuthStore } from '@/store/authStore';
+import type { Ride } from '@/store/rideStore';
+
+export default function History() {
+  const user = useAuthStore(s => s.session?.user);
+  const [rides, setRides] = useState<Ride[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!user) {
+      setRides([]);
+      setLoading(false);
+      return;
+    }
+    const { data, error } = await supabase
+      .from('rides')
+      .select('*')
+      .eq('customer_id', user.id)
+      .order('created_at', { ascending: false });
+    if (error) console.log('[customer-history] load failed', error.message);
+    setRides((data || []) as Ride[]);
+    setLoading(false);
+  }, [user]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
+
+  function confirmCancel(ride: Ride) {
+    const pending = ride.status === 'pending';
+    Alert.alert(
+      pending ? 'Cancel ride request?' : 'Cancel active ride?',
+      pending
+        ? 'Drivers will stop seeing this request. You can book again afterwards.'
+        : 'Your driver will be notified and the ride will be cancelled.',
+      [
+        { text: 'Keep ride', style: 'cancel' },
+        {
+          text: pending ? 'Cancel request' : 'Cancel ride',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setCancellingId(ride.id);
+              const { error } = await cancelRide(ride.id, 'customer_cancelled');
+              setCancellingId(null);
+              if (error) {
+                Alert.alert('Could not cancel ride', error);
+                return;
+              }
+              setRides(current =>
+                current.map(item =>
+                  item.id === ride.id
+                    ? {
+                        ...item,
+                        status: 'cancelled',
+                        cancelled_at: new Date().toISOString(),
+                      }
+                    : item,
+                ),
+              );
+            })();
+          },
+        },
+      ],
+    );
+  }
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => router.back()}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={styles.backBtn}
+        >
+          <Ionicons name="chevron-back" size={22} color="#0f172a" />
+        </Pressable>
+        <Text style={styles.title}>Ride history</Text>
+      </View>
+
+      {loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator color="#1f8a70" />
+        </View>
+      ) : (
+        <FlatList
+          data={rides}
+          keyExtractor={ride => ride.id}
+          contentContainerStyle={styles.list}
+          ListEmptyComponent={<Text style={styles.empty}>No rides yet.</Text>}
+          renderItem={({ item }) => {
+            const active = ACTIVE_RIDE_STATUSES.includes(item.status);
+            const busy = cancellingId === item.id;
+            return (
+              <View style={styles.row}>
+                <Pressable
+                  disabled={!active}
+                  onPress={() => router.push(`/(customer)/ride/${item.id}`)}
+                  accessibilityRole={active ? 'button' : undefined}
+                  accessibilityLabel={
+                    active ? `Open active ride, status ${item.status}` : undefined
+                  }
+                >
+                  <RideCard ride={item} />
+                </Pressable>
+                {active ? (
+                  <View style={styles.actions}>
+                    <Pressable
+                      onPress={() => router.push(`/(customer)/ride/${item.id}`)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Open active ride, track and chat"
+                      style={[styles.actionBtn, styles.openBtn]}
+                    >
+                      <Ionicons name="navigate-outline" size={15} color="#ffffff" />
+                      <Text style={styles.openBtnText}>Continue · Track & Chat</Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={busy}
+                      onPress={() => confirmCancel(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel this ride"
+                      style={[styles.actionBtn, styles.cancelBtn, busy && styles.disabled]}
+                    >
+                      <Text style={styles.cancelBtnText}>
+                        {busy ? 'Cancelling…' : 'Cancel'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </View>
+            );
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    padding: 16,
+    backgroundColor: '#f8fafc',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 14,
+  },
+  backBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#eef2f6',
+  },
+  title: {
+    fontSize: 26,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  list: {
+    paddingBottom: 30,
+  },
+  empty: {
+    color: '#64748b',
+    fontSize: 14,
+  },
+  row: {
+    gap: 6,
+    marginBottom: 10,
+  },
+  actions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  actionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  openBtn: {
+    flex: 1,
+    backgroundColor: '#1f8a70',
+  },
+  openBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  cancelBtn: {
+    backgroundColor: '#fee2e2',
+  },
+  cancelBtnText: {
+    color: '#b91c1c',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  disabled: {
+    opacity: 0.6,
+  },
+});

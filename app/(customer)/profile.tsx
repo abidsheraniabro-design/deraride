@@ -1,6 +1,20 @@
-import { useEffect, useState } from 'react';
-import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  findNodeHandle,
+} from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { signOut } from '@/lib/auth';
 import { isValidPakistaniMobile, normalizePhoneInput } from '@/lib/contact';
 import { compressImageFile, readCompressedBase64, uploadBase64Image } from '@/lib/images';
@@ -19,6 +33,10 @@ type FailureStage =
 export default function Profile() {
   const { setup } = useLocalSearchParams<{ setup?: string }>();
   const profile = useAuthStore(s => s.profile);
+  const insets = useSafeAreaInsets();
+  const scrollRef = useRef<ScrollView>(null);
+  const phoneRef = useRef<TextInput>(null);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSetup = setup === '1' || setup === 'true';
   const [phone, setPhone] = useState(profile?.phone || '');
   const [avatar, setAvatar] = useState(profile?.avatar_url || '');
@@ -30,6 +48,23 @@ export default function Profile() {
 
   const phoneValid = isValidPakistaniMobile(phone);
   const phoneError = phone.length > 0 && !phoneValid;
+
+  useEffect(
+    () => () => {
+      if (focusTimer.current) clearTimeout(focusTimer.current);
+    },
+    [],
+  );
+
+  function scrollPhoneAboveKeyboard() {
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => {
+      const node = findNodeHandle(phoneRef.current);
+      if (node != null) {
+        scrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(node, 140, true);
+      }
+    }, 280);
+  }
 
   useEffect(() => {
     setPhone(profile?.phone || '');
@@ -164,10 +199,21 @@ export default function Profile() {
   }
 
   return (
-    <ScrollView contentContainerStyle={{ padding: 20, gap: 12 }} keyboardShouldPersistTaps="handled">
-      <Text style={{ fontSize: 28, fontWeight: '800' }}>
-        {isSetup ? 'Complete your profile' : 'Profile'}
-      </Text>
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={0}
+    >
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 30, gap: 12 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        onScrollBeginDrag={Keyboard.dismiss}
+      >
+        <Text style={{ fontSize: 28, fontWeight: '800' }}>
+          {isSetup ? 'Complete your profile' : 'Profile'}
+        </Text>
       {isSetup && (
         <Text style={{ color: '#475569', fontSize: 13 }}>
           Your phone number and photo are shared with your driver so they can reach you and recognise you at pickup. Both are required before booking.
@@ -219,11 +265,13 @@ export default function Profile() {
 
       <Text style={{ fontWeight: '700', color: '#0f172a' }}>Phone number *</Text>
       <TextInput
+        ref={phoneRef}
         value={phone}
         onChangeText={value => {
           setPhone(value);
           if (!phoneTouched && value.length > 0) setPhoneTouched(true);
         }}
+        onFocus={scrollPhoneAboveKeyboard}
         onBlur={() => setPhoneTouched(true)}
         placeholder="03XXXXXXXXX or +92XXXXXXXXXX"
         keyboardType="phone-pad"
@@ -268,7 +316,8 @@ export default function Profile() {
       >
         <Text style={{ color: 'white', textAlign: 'center' }}>Sign out</Text>
       </Pressable>
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 

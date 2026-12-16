@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +17,7 @@ import { RideContactCard } from '@/components/RideContactCard';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
 import { useRideLiveLocation } from '@/lib/rideLive';
+import { cancelRide } from '@/lib/rideActions';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
@@ -152,20 +154,39 @@ export default function CustomerRide() {
       });
   }, [ride, pickup, drop, live.driver]);
 
-  async function cancelPending() {
+  async function cancelActive() {
     if (!ride || cancelling) return;
     setCancelling(true);
-    const { error } = await supabase
-      .from('rides')
-      .update({ status: 'cancelled' })
-      .eq('id', ride.id)
-      .eq('status', 'pending');
+    const { error } = await cancelRide(ride.id, 'customer_cancelled');
     setCancelling(false);
     if (error) {
-      console.log('[customer-ride] cancel failed', error.message);
+      Alert.alert('Could not cancel ride', error);
       return;
     }
-    setRide(previous => (previous ? { ...previous, status: 'cancelled' } : previous));
+    setRide(previous =>
+      previous
+        ? { ...previous, status: 'cancelled', cancelled_at: new Date().toISOString() }
+        : previous,
+    );
+  }
+
+  function confirmCancel() {
+    if (!ride) return;
+    const pending = ride.status === 'pending';
+    Alert.alert(
+      pending ? 'Cancel ride request?' : 'Cancel active ride?',
+      pending
+        ? 'Drivers will stop seeing this request. You can book again afterwards.'
+        : 'Your driver will be notified immediately and the ride will be cancelled.',
+      [
+        { text: 'Keep ride', style: 'cancel' },
+        {
+          text: pending ? 'Cancel request' : 'Cancel ride',
+          style: 'destructive',
+          onPress: () => void cancelActive(),
+        },
+      ],
+    );
   }
 
   if (!ride) {
@@ -295,15 +316,21 @@ export default function CustomerRide() {
           <Text style={styles.chatBtnText}>Open chat / negotiate</Text>
         </Pressable>
 
-        {ride.status === 'pending' && (
+        {['pending', 'accepted', 'arrived', 'in_progress'].includes(ride.status) && (
           <Pressable
             disabled={cancelling}
-            onPress={() => void cancelPending()}
+            onPress={confirmCancel}
             accessibilityRole="button"
-            accessibilityLabel="Cancel ride"
+            accessibilityLabel={ride.status === 'pending' ? 'Cancel ride request' : 'Cancel ride'}
             style={[styles.cancelBtn, cancelling && styles.disabled]}
           >
-            <Text style={styles.cancelText}>{cancelling ? 'Cancelling…' : 'Cancel ride'}</Text>
+            <Text style={styles.cancelText}>
+              {cancelling
+                ? 'Cancelling…'
+                : ride.status === 'pending'
+                  ? 'Cancel ride request'
+                  : 'Cancel ride'}
+            </Text>
           </Pressable>
         )}
 

@@ -1,23 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
+  findNodeHandle,
 } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CustomerActiveRideCard } from '@/components/CustomerActiveRideCard';
 import { MapView } from '@/components/MapView';
 import {
   EMPTY_PLACE,
   LocationPicker,
   type PlaceValue,
 } from '@/components/LocationPicker';
+import { useCustomerActiveRide } from '@/hooks/useCustomerActiveRide';
 import { isValidPakistaniMobile, placeText } from '@/lib/contact';
 import { reverseGeocodeDetails } from '@/lib/geocoding';
 import { getCurrentLocation, type Coordinates } from '@/lib/location';
+import { ACTIVE_RIDE_STATUSES } from '@/lib/rideActions';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
@@ -28,6 +37,7 @@ const DEFAULT_MAP_CENTER: Coordinates = { latitude: 28.5466, longitude: 68.2231 
 export default function Home() {
   const user = useAuthStore(s => s.session?.user);
   const profile = useAuthStore(s => s.profile);
+  const insets = useSafeAreaInsets();
   const [pickup, setPickup] = useState<PlaceValue>(EMPTY_PLACE);
   const [drop, setDrop] = useState<PlaceValue>(EMPTY_PLACE);
   const [mapTarget, setMapTarget] = useState<'pickup' | 'drop'>('drop');
@@ -41,7 +51,16 @@ export default function Home() {
   const mounted = useRef(true);
   const routeSeq = useRef(0);
   const tapSeq = useRef(0);
+  const scrollRef = useRef<ScrollView>(null);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const BOOK_COOLDOWN_SECONDS = 12;
+  const {
+    ride: activeRide,
+    driver: activeDriver,
+    cancelling: cancellingRide,
+    cancel: cancelActiveRide,
+    refresh: refreshActiveRide,
+  } = useCustomerActiveRide(user?.id);
 
   useEffect(() => {
     mounted.current = true;
@@ -49,8 +68,49 @@ export default function Home() {
       mounted.current = false;
       routeSeq.current += 1;
       tapSeq.current += 1;
+      if (focusTimer.current) clearTimeout(focusTimer.current);
     };
   }, []);
+
+  // Keep the focused search input (and the suggestion list under it) above
+  // the keyboard by scrolling it to the top of the remaining viewport.
+  const scrollInputAboveKeyboard = useCallback((input: TextInput | null) => {
+    if (!input) return;
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => {
+      const node = findNodeHandle(input);
+      if (node != null) {
+        scrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(node, 230, true);
+      }
+    }, 280);
+  }, []);
+
+  function promptActiveRide(rideId?: string | null) {
+    const targetId = rideId || activeRide?.id;
+    Alert.alert(
+      'You already have an active ride',
+      'Track your current ride or cancel it before booking another.',
+      [
+        {
+          text: 'View Active Ride',
+          onPress: () => {
+            if (targetId) router.push(`/(customer)/ride/${targetId}`);
+          },
+        },
+        {
+          text: 'Cancel Ride',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              const error = await cancelActiveRide(targetId ?? undefined);
+              if (error) Alert.alert('Could not cancel ride', error);
+              else void refreshActiveRide();
+            })();
+          },
+        },
+      ],
+    );
+  }
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -155,6 +215,10 @@ export default function Home() {
 
   async function book() {
     if (!user || booking || cooldown > 0) return;
+    if (activeRide) {
+      promptActiveRide(activeRide.id);
+      return;
+    }
     if (!pickup.coords) {
       Alert.alert(
         'Pickup required',
@@ -199,15 +263,26 @@ export default function Home() {
       if (!mounted.current) return;
       if (error) {
         const flat = `${error.code || ''} ${error.message || ''}`;
-        const duplicate = /one_pending_ride_per_customer|duplicate key|already have a pending ride/i.test(flat);
+        const duplicate = /one_pending_ride_per_customer|duplicate key|already have a pending ride|already have an active ride/i.test(flat);
         const missingMigration = /could not find the function|PGRST202|schema cache/i.test(flat);
+        if (duplicate) {
+          const { data: existing } = await supabase
+            .from('rides')
+            .select('id')
+            .eq('customer_id', user.id)
+            .in('status', ACTIVE_RIDE_STATUSES)
+            .order('created_at', { ascending: false })
+            .limit(1);
+          if (!mounted.current) return;
+          void refreshActiveRide();
+          promptActiveRide((existing?.[0] as { id?: string } | undefined)?.id ?? null);
+          return;
+        }
         Alert.alert(
           'Booking failed',
-          duplicate
-            ? 'You already have a pending ride. Wait for a driver or cancel it before booking again.'
-            : missingMigration
-              ? 'The database is missing the updated book_ride function. Run supabase/migrations/0007_live_location_ratings.sql in the Supabase SQL editor, then try again.'
-              : error.message,
+          missingMigration
+            ? 'The database is missing the updated book_ride function. Run supabase/migrations/0007_live_location_ratings.sql in the Supabase SQL editor, then try again.'
+            : error.message,
         );
         return;
       }
@@ -231,147 +306,171 @@ export default function Home() {
   }
 
   return (
-    <View style={styles.root}>
-      <View style={styles.mapBox}>
-        <MapView
-          center={mapCenter}
-          drop={drop.coords ?? undefined}
-          route={route}
-          onPress={location => void handleMapTap(location)}
-        />
-        <View style={styles.mapHint} pointerEvents="none">
-          <Ionicons name="hand-left-outline" size={12} color="#ffffff" />
-          <Text style={styles.mapHintText}>
-            Tap map to set {mapTarget === 'pickup' ? 'Pickup' : 'Drop'}
-          </Text>
-        </View>
-      </View>
-
-      <ScrollView
-        style={styles.panelScroll}
-        contentContainerStyle={styles.panel}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View style={styles.topRow}>
-          <Text style={styles.title}>Book a ride</Text>
-          <View style={styles.topLinks}>
-            <Pressable onPress={() => router.push('/(customer)/history')} hitSlop={6}>
-              <Text style={styles.link}>History</Text>
-            </Pressable>
-            <Pressable onPress={() => router.push('/(customer)/profile')} hitSlop={6}>
-              <Text style={styles.link}>Profile</Text>
-            </Pressable>
-          </View>
-        </View>
-
-        {!profileComplete && (
-          <View style={styles.profileBanner}>
-            <Ionicons name="person-circle-outline" size={18} color="#b45309" />
-            <Text style={styles.profileBannerText}>
-              {!photoOk && !phoneOk
-                ? 'Add a profile photo and phone number to book.'
-                : !photoOk
-                  ? 'Add a profile photo to book.'
-                  : 'Add a valid phone number (03XXXXXXXXX or +92XXXXXXXXXX) to book.'}
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={0}
+    >
+      <View style={styles.root}>
+        <View style={styles.mapBox}>
+          <MapView
+            center={mapCenter}
+            drop={drop.coords ?? undefined}
+            route={route}
+            onPress={location => void handleMapTap(location)}
+          />
+          <View style={styles.mapHint} pointerEvents="none">
+            <Ionicons name="hand-left-outline" size={12} color="#ffffff" />
+            <Text style={styles.mapHintText}>
+              Tap map to set {mapTarget === 'pickup' ? 'Pickup' : 'Drop'}
             </Text>
-            <Pressable
-              onPress={() => router.push('/(customer)/profile')}
-              style={styles.profileBannerBtn}
-            >
-              <Text style={styles.profileBannerBtnText}>Complete</Text>
-            </Pressable>
           </View>
-        )}
-
-        <LocationPicker
-          label="Pickup"
-          value={pickup}
-          onChange={setPickup}
-          onUseGps={() => void loadPickupFromGps()}
-          gpsBusy={gpsBusy}
-          onPickOnMap={() => setMapTarget('pickup')}
-          mapActive={mapTarget === 'pickup'}
-          placeholder="Search pickup address or area"
-          noCoordsHint="Pickup needs a pin — choose a suggestion, a city chip, or tap the map."
-        />
-        {Boolean(locationError) && (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{locationError}</Text>
-            <Pressable onPress={() => void loadPickupFromGps()}>
-              <Text style={styles.link}>Try location again</Text>
-            </Pressable>
-          </View>
-        )}
-
-        <LocationPicker
-          label="Drop"
-          value={drop}
-          onChange={setDrop}
-          onPickOnMap={() => setMapTarget('drop')}
-          mapActive={mapTarget === 'drop'}
-          placeholder="Where to? Search address or choose a city"
-          noCoordsHint="Custom destination without a pin — you can still book; fare is agreed in chat."
-        />
-
-        <View style={styles.summary}>
-          <Text numberOfLines={2} style={styles.summaryLine}>
-            <Text style={styles.summaryLabel}>Pickup: </Text>
-            {pickup.address.trim()
-              ? `${placeText(pickup.city, pickup.address)}${
-                  pickup.coords
-                    ? ` (${pickup.coords.latitude.toFixed(4)}, ${pickup.coords.longitude.toFixed(4)})`
-                    : ''
-                }`
-              : 'Not set'}
-          </Text>
-          <Text numberOfLines={2} style={styles.summaryLine}>
-            <Text style={styles.summaryLabel}>Drop: </Text>
-            {drop.address.trim()
-              ? `${placeText(drop.city, drop.address)}${
-                  drop.coords
-                    ? ` (${drop.coords.latitude.toFixed(4)}, ${drop.coords.longitude.toFixed(4)})`
-                    : ''
-                }`
-              : 'Not set'}
-          </Text>
         </View>
 
-        <Text style={styles.fareText}>Fare: Negotiable in chat</Text>
-        <Text style={styles.negotiableHint}>
-          {hasCustomDrop
-            ? 'Custom destination without a map pin: you and the driver agree the fare in chat.'
-            : 'You and the driver agree the price in chat. The route distance is only an estimate.'}
-          {distanceKm !== null
-            ? ` Route distance: ${distanceKm.toFixed(1)} km.`
-            : routing
-              ? ' Calculating route distance…'
-              : ''}
-        </Text>
+        {activeRide ? (
+          <CustomerActiveRideCard
+            ride={activeRide}
+            driver={activeDriver}
+            cancelling={cancellingRide}
+            onOpen={() => router.push(`/(customer)/ride/${activeRide.id}`)}
+            onCancel={cancelActiveRide}
+          />
+        ) : null}
 
-        <Pressable
-          disabled={booking || cooldown > 0}
-          onPress={() => void book()}
-          accessibilityRole="button"
-          accessibilityLabel="Book ride"
-          style={[
-            styles.bookBtn,
-            (booking || cooldown > 0) && styles.bookBtnDisabled,
-          ]}
+        <ScrollView
+          ref={scrollRef}
+          style={styles.panelScroll}
+          contentContainerStyle={[styles.panel, { paddingBottom: insets.bottom + 28 }]}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          onScrollBeginDrag={Keyboard.dismiss}
         >
-          <Text style={styles.bookBtnText}>
-            {booking
-              ? 'Booking…'
-              : cooldown > 0
-                ? `Please wait ${cooldown}s`
-                : 'Book Ride · Fare negotiable'}
+          <View style={styles.topRow}>
+            <Text style={styles.title}>Book a ride</Text>
+            <View style={styles.topLinks}>
+              <Pressable onPress={() => router.push('/(customer)/history')} hitSlop={6}>
+                <Text style={styles.link}>History</Text>
+              </Pressable>
+              <Pressable onPress={() => router.push('/(customer)/profile')} hitSlop={6}>
+                <Text style={styles.link}>Profile</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {!profileComplete && (
+            <View style={styles.profileBanner}>
+              <Ionicons name="person-circle-outline" size={18} color="#b45309" />
+              <Text style={styles.profileBannerText}>
+                {!photoOk && !phoneOk
+                  ? 'Add a profile photo and phone number to book.'
+                  : !photoOk
+                    ? 'Add a profile photo to book.'
+                    : 'Add a valid phone number (03XXXXXXXXX or +92XXXXXXXXXX) to book.'}
+              </Text>
+              <Pressable
+                onPress={() => router.push('/(customer)/profile')}
+                style={styles.profileBannerBtn}
+              >
+                <Text style={styles.profileBannerBtnText}>Complete</Text>
+              </Pressable>
+            </View>
+          )}
+
+          <LocationPicker
+            label="Pickup"
+            value={pickup}
+            onChange={setPickup}
+            onUseGps={() => void loadPickupFromGps()}
+            gpsBusy={gpsBusy}
+            onPickOnMap={() => setMapTarget('pickup')}
+            mapActive={mapTarget === 'pickup'}
+            placeholder="Search pickup address or area"
+            noCoordsHint="Pickup needs a pin — choose a suggestion, a city chip, or tap the map."
+            onInputFocus={scrollInputAboveKeyboard}
+          />
+          {Boolean(locationError) && (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>{locationError}</Text>
+              <Pressable onPress={() => void loadPickupFromGps()}>
+                <Text style={styles.link}>Try location again</Text>
+              </Pressable>
+            </View>
+          )}
+
+          <LocationPicker
+            label="Drop"
+            value={drop}
+            onChange={setDrop}
+            onPickOnMap={() => setMapTarget('drop')}
+            mapActive={mapTarget === 'drop'}
+            placeholder="Where to? Search address or choose a city"
+            noCoordsHint="Custom destination without a pin — you can still book; fare is agreed in chat."
+            onInputFocus={scrollInputAboveKeyboard}
+          />
+
+          <View style={styles.summary}>
+            <Text numberOfLines={2} style={styles.summaryLine}>
+              <Text style={styles.summaryLabel}>Pickup: </Text>
+              {pickup.address.trim()
+                ? `${placeText(pickup.city, pickup.address)}${
+                    pickup.coords
+                      ? ` (${pickup.coords.latitude.toFixed(4)}, ${pickup.coords.longitude.toFixed(4)})`
+                      : ''
+                  }`
+                : 'Not set'}
+            </Text>
+            <Text numberOfLines={2} style={styles.summaryLine}>
+              <Text style={styles.summaryLabel}>Drop: </Text>
+              {drop.address.trim()
+                ? `${placeText(drop.city, drop.address)}${
+                    drop.coords
+                      ? ` (${drop.coords.latitude.toFixed(4)}, ${drop.coords.longitude.toFixed(4)})`
+                      : ''
+                  }`
+                : 'Not set'}
+            </Text>
+          </View>
+
+          <Text style={styles.fareText}>Fare: Negotiable in chat</Text>
+          <Text style={styles.negotiableHint}>
+            {hasCustomDrop
+              ? 'Custom destination without a map pin: you and the driver agree the fare in chat.'
+              : 'You and the driver agree the price in chat. The route distance is only an estimate.'}
+            {distanceKm !== null
+              ? ` Route distance: ${distanceKm.toFixed(1)} km.`
+              : routing
+                ? ' Calculating route distance…'
+                : ''}
           </Text>
-        </Pressable>
-      </ScrollView>
-    </View>
+
+          <Pressable
+            disabled={booking || cooldown > 0}
+            onPress={() => void book()}
+            accessibilityRole="button"
+            accessibilityLabel="Book ride"
+            style={[
+              styles.bookBtn,
+              (booking || cooldown > 0) && styles.bookBtnDisabled,
+            ]}
+          >
+            <Text style={styles.bookBtnText}>
+              {booking
+                ? 'Booking…'
+                : cooldown > 0
+                  ? `Please wait ${cooldown}s`
+                  : 'Book Ride · Fare negotiable'}
+            </Text>
+          </Pressable>
+        </ScrollView>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
   root: {
     flex: 1,
     backgroundColor: '#f8fafc',

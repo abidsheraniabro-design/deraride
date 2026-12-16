@@ -42,6 +42,8 @@ type Props = {
   placeholder: string;
   /** Hint shown when the address is typed but has no coordinates yet. */
   noCoordsHint: string;
+  /** Lets a parent ScrollView scroll the focused input just above the keyboard. */
+  onInputFocus?: (input: TextInput | null) => void;
 };
 
 /**
@@ -59,6 +61,7 @@ export function LocationPicker({
   mapActive,
   placeholder,
   noCoordsHint,
+  onInputFocus,
 }: Props) {
   const [query, setQuery] = useState(value.address);
   const [focused, setFocused] = useState(false);
@@ -182,6 +185,7 @@ export function LocationPicker({
           if (blurTimer.current) clearTimeout(blurTimer.current);
           setFocused(true);
           if (value.source === 'typed' && query.trim().length >= 3) runSearch(query);
+          onInputFocus?.(inputRef.current);
         }}
         onBlur={() => {
           if (blurTimer.current) clearTimeout(blurTimer.current);
@@ -191,6 +195,7 @@ export function LocationPicker({
         placeholderTextColor="#94a3b8"
         autoCorrect={false}
         returnKeyType="search"
+        blurOnSubmit={false}
         style={styles.input}
       />
 
@@ -258,7 +263,14 @@ export function LocationPicker({
       {searching ? <Text style={styles.hint}>Searching places…</Text> : null}
 
       {focused && suggestions.length > 0 ? (
-        <View style={styles.suggestions}>
+        <ScrollView
+          style={styles.suggestions}
+          contentContainerStyle={styles.suggestionsContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+        >
           {suggestions.map(item => (
             <Pressable
               key={`${item.lat}:${item.lon}`}
@@ -274,7 +286,7 @@ export function LocationPicker({
               </View>
             </Pressable>
           ))}
-        </View>
+        </ScrollView>
       ) : null}
 
       {value.coords ? (
@@ -388,10 +400,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   suggestions: {
+    maxHeight: 190,
     backgroundColor: '#ffffff',
     borderWidth: 1,
     borderColor: '#cbd5e1',
     borderRadius: 10,
+  },
+  suggestionsContent: {
     overflow: 'hidden',
   },
   suggestionRow: {
