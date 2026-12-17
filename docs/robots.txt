@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://abidsheraniabro-design.github.io/deraride/sitemap.xml
