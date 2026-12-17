@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { watchLocation, type Coordinates } from './location';
-import { rideChannel, setDriverLive } from './realtime';
+import {
+  ensureRealtimeAuth,
+  logRealtimePayload,
+  observeChannel,
+  rideChannel,
+  setDriverLive,
+  type RealtimeChannelStatus,
+} from './realtime';
 import { supabase } from './supabase';
 
 export type RideRole = 'customer' | 'driver';
@@ -11,6 +19,10 @@ export type RideLiveState = {
   /** Customer position: own position when role is customer, peer position when role is driver. */
   customer: Coordinates | null;
   error: string | null;
+  /** Realtime channel status for the shared `ride:{rideId}` channel. */
+  status: RealtimeChannelStatus;
+  /** Timestamp of the last broadcast / postgres event received on this manager. */
+  lastEventAt: number | null;
 };
 
 type Listener = (state: RideLiveState) => void;
@@ -21,7 +33,7 @@ type Manager = {
   role: RideRole;
   userId: string;
   driverId: string | null;
-  channel: ReturnType<typeof rideChannel>;
+  channel: RealtimeChannel | null;
   watcher: { remove: () => void } | null;
   listeners: Set<Listener>;
   state: RideLiveState;
@@ -30,10 +42,18 @@ type Manager = {
   liveLoaded: boolean;
   lastDbWrite: number;
   dbDisabled: boolean;
+  fallbackTimer: ReturnType<typeof setInterval> | null;
 };
 
-const EMPTY: RideLiveState = { driver: null, customer: null, error: null };
+const EMPTY: RideLiveState = {
+  driver: null,
+  customer: null,
+  error: null,
+  status: 'IDLE',
+  lastEventAt: null,
+};
 const managers = new Map<string, Manager>();
+const FALLBACK_POLL_MS = 5000;
 
 function emit(manager: Manager) {
   for (const listener of manager.listeners) listener(manager.state);
@@ -73,20 +93,80 @@ function loadDriverLiveRow(manager: Manager) {
     });
 }
 
+/**
+ * Polling fallback for live positions so the map still moves even if the
+ * Realtime channel cannot connect:
+ *  - customer polls the driver's `drivers_live` row;
+ *  - driver polls the customer's mirrored coordinates on `rides`.
+ */
+function startLocationFallback(manager: Manager) {
+  if (manager.fallbackTimer || manager.closed) return;
+  manager.fallbackTimer = setInterval(() => {
+    if (manager.closed) return;
+    if (manager.role === 'customer' && manager.driverId) {
+      void supabase
+        .from('drivers_live')
+        .select('lat,lng')
+        .eq('driver_id', manager.driverId)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (manager.closed) return;
+          const coords = coordsFromRow(data as { lat?: number; lng?: number } | null);
+          if (coords) {
+            const current = manager.state.driver;
+            if (
+              !current ||
+              Math.abs(current.latitude - coords.latitude) > 0.00005 ||
+              Math.abs(current.longitude - coords.longitude) > 0.00005
+            ) {
+              patch(manager, { driver: coords });
+            }
+          }
+        });
+      return;
+    }
+    if (manager.role === 'driver') {
+      void supabase
+        .from('rides')
+        .select('customer_lat,customer_lng')
+        .eq('id', manager.rideId)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (manager.closed) return;
+          const row = data as { customer_lat?: number | null; customer_lng?: number | null } | null;
+          const coords = coordsFromRow({ lat: row?.customer_lat, lng: row?.customer_lng });
+          if (coords) {
+            const current = manager.state.customer;
+            if (
+              !current ||
+              Math.abs(current.latitude - coords.latitude) > 0.00005 ||
+              Math.abs(current.longitude - coords.longitude) > 0.00005
+            ) {
+              patch(manager, { customer: coords });
+            }
+          }
+        });
+    }
+  }, FALLBACK_POLL_MS);
+}
+
 function startSharing(manager: Manager) {
   if (manager.closed || manager.sharingStarted) return;
   manager.sharingStarted = true;
   void watchLocation(async coords => {
     if (manager.closed) return;
+    const channel = manager.channel;
     if (manager.role === 'driver') {
       patch(manager, { driver: coords, error: null });
       try {
         await setDriverLive(manager.userId, coords, true);
-        await manager.channel.send({
-          type: 'broadcast',
-          event: 'location',
-          payload: { ...coords, ts: Date.now() },
-        });
+        if (channel) {
+          await channel.send({
+            type: 'broadcast',
+            event: 'location',
+            payload: { ...coords, ts: Date.now() },
+          });
+        }
       } catch (error) {
         patch(manager, { error: `Driver location: ${errorText(error)}` });
       }
@@ -94,11 +174,13 @@ function startSharing(manager: Manager) {
     }
     patch(manager, { customer: coords, error: null });
     try {
-      await manager.channel.send({
-        type: 'broadcast',
-        event: 'customer_location',
-        payload: { ...coords, ts: Date.now() },
-      });
+      if (channel) {
+        await channel.send({
+          type: 'broadcast',
+          event: 'customer_location',
+          payload: { ...coords, ts: Date.now() },
+        });
+      }
     } catch (error) {
       patch(manager, { error: `Customer location: ${errorText(error)}` });
     }
@@ -128,6 +210,80 @@ function startSharing(manager: Manager) {
     });
 }
 
+async function connectManager(manager: Manager) {
+  const label = `ride-live:${manager.role}:${manager.rideId}`;
+  patch(manager, { status: 'AUTHENTICATING' });
+  startLocationFallback(manager);
+
+  const authed = await ensureRealtimeAuth(label);
+  if (manager.closed) return;
+  if (!authed) {
+    patch(manager, { status: 'CHANNEL_ERROR' });
+    return;
+  }
+
+  // Channel is created and subscribed only AFTER the access token is set.
+  const channel = rideChannel(manager.rideId);
+  manager.channel = channel;
+
+  channel
+    .on(
+      'broadcast',
+      { event: 'location' },
+      ({ payload }: { payload: Record<string, unknown> }) => {
+        console.log(`[realtime:${label}] broadcast location`, JSON.stringify(payload));
+        if (manager.role !== 'customer') return;
+        const latitude = Number(payload?.lat);
+        const longitude = Number(payload?.lng);
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+        patch(manager, { driver: { latitude, longitude }, lastEventAt: Date.now() });
+      },
+    )
+    .on(
+      'broadcast',
+      { event: 'customer_location' },
+      ({ payload }: { payload: Record<string, unknown> }) => {
+        console.log(`[realtime:${label}] broadcast customer_location`, JSON.stringify(payload));
+        if (manager.role !== 'driver') return;
+        const latitude = Number(payload?.lat);
+        const longitude = Number(payload?.lng);
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+        patch(manager, { customer: { latitude, longitude }, lastEventAt: Date.now() });
+      },
+    );
+
+  if (manager.role === 'customer' && manager.driverId) {
+    // The driver may still be on the dashboard and only writing drivers_live;
+    // listen to that row as a fallback until the ride channel broadcast arrives.
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'drivers_live', filter: `driver_id=eq.${manager.driverId}` },
+      (payload: {
+        eventType?: string;
+        new?: { lat?: number; lng?: number };
+        old?: Record<string, unknown>;
+      }) => {
+        logRealtimePayload(`${label}:drivers_live`, payload);
+        if (payload.eventType === 'DELETE') {
+          patch(manager, { driver: null, lastEventAt: Date.now() });
+          return;
+        }
+        const coords = coordsFromRow(payload.new);
+        if (coords) patch(manager, { driver: coords, lastEventAt: Date.now() });
+      },
+    );
+    loadDriverLiveRow(manager);
+  }
+
+  observeChannel(channel, label, status => {
+    patch(manager, { status });
+    if (status === 'SUBSCRIBED') {
+      loadDriverLiveRow(manager);
+      startSharing(manager);
+    }
+  });
+}
+
 function createManager(
   key: string,
   rideId: string,
@@ -141,7 +297,7 @@ function createManager(
     role,
     userId,
     driverId,
-    channel: rideChannel(rideId),
+    channel: null,
     watcher: null,
     listeners: new Set(),
     state: EMPTY,
@@ -150,53 +306,10 @@ function createManager(
     liveLoaded: false,
     lastDbWrite: 0,
     dbDisabled: false,
+    fallbackTimer: null,
   };
 
-  manager.channel
-    .on('broadcast', { event: 'location' }, ({ payload }: { payload: Record<string, unknown> }) => {
-      if (manager.role !== 'customer') return;
-      const latitude = Number(payload?.lat);
-      const longitude = Number(payload?.lng);
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
-      patch(manager, { driver: { latitude, longitude } });
-    })
-    .on(
-      'broadcast',
-      { event: 'customer_location' },
-      ({ payload }: { payload: Record<string, unknown> }) => {
-        if (manager.role !== 'driver') return;
-        const latitude = Number(payload?.lat);
-        const longitude = Number(payload?.lng);
-        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
-        patch(manager, { customer: { latitude, longitude } });
-      },
-    );
-
-  if (role === 'customer' && driverId) {
-    // The driver may still be on the dashboard and only writing drivers_live;
-    // listen to that row as a fallback until the ride channel broadcast arrives.
-    manager.channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'drivers_live', filter: `driver_id=eq.${driverId}` },
-      (payload: { eventType?: string; new?: { lat?: number; lng?: number } }) => {
-        if (payload.eventType === 'DELETE') {
-          patch(manager, { driver: null });
-          return;
-        }
-        const coords = coordsFromRow(payload.new);
-        if (coords) patch(manager, { driver: coords });
-      },
-    );
-    loadDriverLiveRow(manager);
-  }
-
-  manager.channel.subscribe(status => {
-    if (status === 'SUBSCRIBED') {
-      loadDriverLiveRow(manager);
-      startSharing(manager);
-    }
-  });
-
+  void connectManager(manager);
   return manager;
 }
 
@@ -232,7 +345,14 @@ export function acquireRideLive(
     manager.closed = true;
     manager.watcher?.remove();
     manager.watcher = null;
-    void supabase.removeChannel(manager.channel);
+    if (manager.fallbackTimer) {
+      clearInterval(manager.fallbackTimer);
+      manager.fallbackTimer = null;
+    }
+    if (manager.channel) {
+      void supabase.removeChannel(manager.channel);
+      manager.channel = null;
+    }
     managers.delete(key);
   };
 }

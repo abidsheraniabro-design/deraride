@@ -4,20 +4,29 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { DriverOnlinePanel } from '@/components/DriverOnlinePanel';
 import { DriverRequestPopup } from '@/components/DriverRequestPopup';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
+import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
+import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
 import { placeText } from '@/lib/contact';
 import { cancelRide, releaseRide } from '@/lib/rideActions';
 import { supabase } from '@/lib/supabase';
 import { getCurrentLocation, watchLocation, type Coordinates } from '@/lib/location';
-import { setDriverLive } from '@/lib/realtime';
+import {
+  ensureRealtimeAuth,
+  logRealtimePayload,
+  observeChannel,
+  setDriverLive,
+} from '@/lib/realtime';
 import { useAuthStore } from '@/store/authStore';
 import type { Ride } from '@/store/rideStore';
 
 const HIDE_STORAGE_PREFIX = '@deraride/hidden-rides/';
 const MAX_STORED_HIDES = 200;
+const FALLBACK_POLL_MS = 5000;
 
 function rideTime(ride: Ride) {
   const value = new Date(ride.created_at).getTime();
@@ -70,6 +79,13 @@ export default function Dashboard() {
   const [savingFare, setSavingFare] = useState(false);
   const { ride: activeRide, setRide: setActiveRide, refresh: refreshActiveRide } =
     useDriverActiveRide(user?.id);
+  const {
+    status: realtimeStatus,
+    setStatus: setRealtimeStatus,
+    lastEventAt,
+    lastEventType,
+    markEvent,
+  } = useRealtimeDebug();
   const seenRideIds = useRef(new Set<string>());
   const incomingRef = useRef<Ride | null>(null);
   const latestByCustomer = useRef(new Map<string, Ride>());
@@ -157,44 +173,10 @@ export default function Dashboard() {
   useEffect(() => {
     if (!user) return;
     let mounted = true;
-    const channel = supabase
-      .channel(`driver-pending-${user.id}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'rides', filter: 'status=eq.pending' },
-        payload => {
-          if (!mounted) return;
-          const ride = payload.new as Ride;
-          if (ride.status === 'pending') applyPendingRide(ride, true);
-        },
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rides' },
-        payload => {
-          if (!mounted) return;
-          const ride = payload.new as Ride;
-          if (ride.status === 'pending') {
-            applyPendingRide(ride, false);
-          } else {
-            // Accepted, cancelled or otherwise closed: dismiss the popup
-            // immediately if it is the ride currently being shown.
-            removePendingRide(ride.id);
-          }
-        },
-      )
-      .on(
-        'postgres_changes',
-        { event: 'DELETE', schema: 'public', table: 'rides' },
-        payload => {
-          if (!mounted) return;
-          const oldRide = payload.old as Partial<Ride>;
-          if (oldRide?.id) removePendingRide(oldRide.id);
-        },
-      )
-      .subscribe();
+    let channel: RealtimeChannel | null = null;
+    const label = `driver-pending:${user.id}`;
 
-    void (async () => {
+    const loadInitial = async () => {
       const [
         { data: profile, error: profileError },
         { data: pending, error: ridesError },
@@ -230,17 +212,77 @@ export default function Dashboard() {
       latestByCustomer.current = new Map(latest.map(ride => [ride.customer_id, ride]));
       setRides(latest);
       setLoading(false);
+    };
+    void loadInitial();
+
+    void (async () => {
+      // Resolve the AsyncStorage session and set the Realtime token BEFORE
+      // creating the channel; otherwise the join has no token and RLS is
+      // never evaluated for this subscriber.
+      const authed = await ensureRealtimeAuth(label);
+      if (!mounted) return;
+      if (!authed) {
+        setRealtimeStatus('CHANNEL_ERROR');
+        return;
+      }
+      const next = supabase
+        .channel(`driver-pending-${user.id}`)
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'rides', filter: 'status=eq.pending' },
+          payload => {
+            if (!mounted) return;
+            logRealtimePayload(label, payload);
+            markEvent(payload.eventType ?? 'INSERT');
+            const ride = payload.new as Ride;
+            if (ride.status === 'pending') applyPendingRide(ride, true);
+          },
+        )
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'rides' },
+          payload => {
+            if (!mounted) return;
+            logRealtimePayload(label, payload);
+            markEvent(payload.eventType ?? 'UPDATE');
+            const ride = payload.new as Ride;
+            if (ride.status === 'pending') {
+              applyPendingRide(ride, false);
+            } else {
+              // Accepted, cancelled or otherwise closed: dismiss the popup
+              // immediately if it is the ride currently being shown.
+              removePendingRide(ride.id);
+            }
+          },
+        )
+        .on(
+          'postgres_changes',
+          { event: 'DELETE', schema: 'public', table: 'rides' },
+          payload => {
+            if (!mounted) return;
+            logRealtimePayload(label, payload);
+            markEvent(payload.eventType ?? 'DELETE');
+            const oldRide = payload.old as Partial<Ride>;
+            if (oldRide?.id) removePendingRide(oldRide.id);
+          },
+        );
+      channel = next;
+      observeChannel(next, label, status => {
+        if (mounted) setRealtimeStatus(status);
+      });
     })();
 
     // RLS hides cancelled pending rides from other users, so realtime UPDATE
-    // events may not be delivered when a customer cancels. Polling reconciles
-    // the list and dismisses a cancelled popup even without the event.
+    // events may not be delivered when a customer cancels. A 5-second fallback
+    // fetch reconciles the list and dismisses a cancelled popup even without
+    // the event (and delivers new pending rides when Realtime is down).
     const poll = setInterval(() => {
       const seqAtStart = realtimeSeq.current;
       void supabase
         .from('rides')
         .select('*')
         .eq('status', 'pending')
+        .is('driver_id', null)
         .order('created_at', { ascending: false })
         .then(({ data, error }) => {
           if (!mounted || error || seqAtStart !== realtimeSeq.current) return;
@@ -253,14 +295,14 @@ export default function Dashboard() {
           const shown = incomingRef.current;
           if (shown && !fresh.some(ride => ride.id === shown.id)) setIncoming(null);
         });
-    }, 4000);
+    }, FALLBACK_POLL_MS);
 
     return () => {
       mounted = false;
       clearInterval(poll);
-      void supabase.removeChannel(channel);
+      if (channel) void supabase.removeChannel(channel);
     };
-  }, [user, applyPendingRide, removePendingRide, setIncoming]);
+  }, [user, applyPendingRide, removePendingRide, setIncoming, markEvent, setRealtimeStatus]);
 
   useEffect(() => {
     if (!user || !online) return;
@@ -431,6 +473,12 @@ export default function Dashboard() {
         <Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>{busy ? 'Updating…' : online ? 'Go Offline' : 'Go Online'}</Text>
       </Pressable>
       <Text style={{ color: online ? '#1f8a70' : '#64748b' }}>{online ? 'Online · sharing location every 5 seconds' : 'Offline · location is not shared'}</Text>
+      <RealtimeDebugLine
+        label="requests"
+        status={realtimeStatus}
+        lastEventAt={lastEventAt}
+        lastEventType={lastEventType}
+      />
       <DriverScoreBadge driverId={user.id} />
       <Text style={{ fontSize: 20, fontWeight: '700' }}>Incoming ride requests</Text>
       {loading ? <ActivityIndicator /> : rides.length === 0 ? <Text style={{ color: '#64748b' }}>No pending requests right now.</Text> : rides.map(ride => {

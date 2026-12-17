@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MapView } from './MapView';
 import { haversineKm, type Coordinates } from '@/lib/location';
+import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { useRideLiveLocation } from '@/lib/rideLive';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
@@ -33,29 +35,47 @@ export function RideLiveMiniMap({ rideId }: { rideId: string }) {
   useEffect(() => {
     if (!rideId || !user) return;
     let mounted = true;
-    void supabase
-      .from('rides')
-      .select('id,status,customer_id,driver_id,pickup_lat,pickup_lng,drop_lat,drop_lng')
-      .eq('id', rideId)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (mounted) setRide((data as RideRow | null) ?? null);
-      });
-    const channel = supabase
-      .channel(`ride-live-mini-${rideId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
-        payload => {
-          if (!mounted) return;
-          const next = payload.new as Partial<RideRow>;
-          setRide(previous => (previous ? { ...previous, ...next } : (next as RideRow)));
-        },
-      )
-      .subscribe();
+    let channel: RealtimeChannel | null = null;
+    const label = `ride-live-mini:${rideId}`;
+
+    const loadRide = async () => {
+      const { data } = await supabase
+        .from('rides')
+        .select('id,status,customer_id,driver_id,pickup_lat,pickup_lng,drop_lat,drop_lng')
+        .eq('id', rideId)
+        .maybeSingle();
+      if (mounted && data) setRide(data as RideRow);
+    };
+
+    void loadRide();
+    // 5s fallback so the mini-map still appears/updates without Realtime.
+    const poll = setInterval(() => {
+      if (mounted) void loadRide();
+    }, 5000);
+
+    void (async () => {
+      const authed = await ensureRealtimeAuth(label);
+      if (!mounted || !authed) return;
+      const next = supabase
+        .channel(`ride-live-mini-${rideId}`)
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
+          payload => {
+            if (!mounted) return;
+            logRealtimePayload(label, payload);
+            const row = payload.new as Partial<RideRow>;
+            setRide(previous => (previous ? { ...previous, ...row } : (row as RideRow)));
+          },
+        );
+      channel = next;
+      observeChannel(next, label);
+    })();
+
     return () => {
       mounted = false;
-      void supabase.removeChannel(channel);
+      clearInterval(poll);
+      if (channel) void supabase.removeChannel(channel);
     };
   }, [rideId, user]);
 

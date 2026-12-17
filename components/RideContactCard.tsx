@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
   Image,
   Pressable,
@@ -9,6 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { initials, openExternalUrl, telUrl, whatsappUrl } from '@/lib/contact';
 import { cityFromAddress, getCachedCity } from '@/lib/geocoding';
+import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { useRideLiveLocation } from '@/lib/rideLive';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
@@ -65,45 +67,63 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   const [brokenCarPhoto, setBrokenCarPhoto] = useState('');
   const [preview, setPreview] = useState<{ uri: string; title: string } | null>(null);
 
-  // ---- Ride row (status + participants) with realtime status updates ----
-  useEffect(() => {
-    if (!rideId || !user) return;
-    let active = true;
-
-    void supabase
+  const loadRide = useCallback(async () => {
+    const { data, error } = await supabase
       .from('rides')
       .select(
         'id,status,customer_id,driver_id,pickup_lat,pickup_lng,pickup_address,drop_lat,drop_lng,drop_address',
       )
       .eq('id', rideId)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) {
-          console.log('[ride-contact] ride load failed', error.message);
-          return;
-        }
-        setRide((data as RideRow | null) ?? null);
-      });
+      .maybeSingle();
+    if (error) {
+      console.log('[ride-contact] ride load failed', error.message);
+      return null;
+    }
+    return (data as RideRow | null) ?? null;
+  }, [rideId]);
 
-    const channel = supabase
-      .channel(`ride-contact-ride-${rideId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
-        payload => {
-          if (!active) return;
-          const next = payload.new as Partial<RideRow>;
-          setRide(prev => (prev ? { ...prev, ...next } : (next as RideRow)));
-        },
-      )
-      .subscribe();
+  // ---- Ride row (status + participants) with realtime status updates ----
+  useEffect(() => {
+    if (!rideId || !user) return;
+    let active = true;
+    let channel: RealtimeChannel | null = null;
+    const label = `ride-contact:${rideId}`;
+
+    void loadRide().then(row => {
+      if (active && row) setRide(row);
+    });
+
+    // 5s fallback so the contact card still flips to the driver once assigned
+    // even if the Realtime channel cannot connect.
+    const poll = setInterval(() => {
+      if (active) void loadRide().then(row => active && row && setRide(row));
+    }, 5000);
+
+    void (async () => {
+      const authed = await ensureRealtimeAuth(label);
+      if (!active || !authed) return;
+      const next = supabase
+        .channel(`ride-contact-ride-${rideId}`)
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
+          payload => {
+            if (!active) return;
+            logRealtimePayload(label, payload);
+            const row = payload.new as Partial<RideRow>;
+            setRide(prev => (prev ? { ...prev, ...row } : (row as RideRow)));
+          },
+        );
+      channel = next;
+      observeChannel(next, label);
+    })();
 
     return () => {
       active = false;
-      void supabase.removeChannel(channel);
+      clearInterval(poll);
+      if (channel) void supabase.removeChannel(channel);
     };
-  }, [rideId, user]);
+  }, [rideId, user, loadRide]);
 
   const otherId =
     ride && user ? (ride.customer_id === user.id ? ride.driver_id : ride.customer_id) : null;

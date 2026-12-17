@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
 
@@ -38,33 +40,42 @@ export function useDriverActiveRide(userId?: string) {
       return;
     }
     let active = true;
+    let channel: RealtimeChannel | null = null;
+    const label = `driver-active-ride:${userId}`;
     void load();
 
-    const channel = supabase
-      .channel(`driver-active-ride-${userId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rides', filter: `driver_id=eq.${userId}` },
-        payload => {
-          if (!active) return;
-          const row = payload.new as Ride;
-          if (DRIVER_ACTIVE_STATUSES.includes(row.status)) {
-            setRide(row);
-          } else {
-            setRide(prev => (prev && prev.id === row.id ? null : prev));
-          }
-        },
-      )
-      .subscribe();
+    void (async () => {
+      // Auth token must be set before subscribe or postgres_changes is dropped.
+      const authed = await ensureRealtimeAuth(label);
+      if (!active || !authed) return;
+      const next = supabase
+        .channel(`driver-active-ride-${userId}`)
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `driver_id=eq.${userId}` },
+          payload => {
+            if (!active) return;
+            logRealtimePayload(label, payload);
+            const row = payload.new as Ride;
+            if (DRIVER_ACTIVE_STATUSES.includes(row.status)) {
+              setRide(row);
+            } else {
+              setRide(prev => (prev && prev.id === row.id ? null : prev));
+            }
+          },
+        );
+      channel = next;
+      observeChannel(next, label);
+    })();
 
     const poll = setInterval(() => {
       if (active) void load();
-    }, 6000);
+    }, 5000);
 
     return () => {
       active = false;
       clearInterval(poll);
-      void supabase.removeChannel(channel);
+      if (channel) void supabase.removeChannel(channel);
     };
   }, [userId, load]);
 

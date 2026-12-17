@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
+import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
 
@@ -57,45 +59,55 @@ export function useCustomerActiveRide(userId?: string) {
       return;
     }
     let active = true;
+    let channel: RealtimeChannel | null = null;
+    const label = `customer-active-ride:${userId}`;
     mountedRef.current = active;
     void load();
 
-    const channel = supabase
-      .channel(`customer-active-ride-${userId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rides', filter: `customer_id=eq.${userId}` },
-        payload => {
-          if (!active) return;
-          const row = payload.new as Ride;
-          if (ACTIVE_RIDE_STATUSES.includes(row.status)) {
-            setRide(row);
-          } else {
-            setRide(prev => (prev && prev.id === row.id ? null : prev));
-          }
-        },
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'rides', filter: `customer_id=eq.${userId}` },
-        payload => {
-          if (!active) return;
-          const row = payload.new as Ride;
-          if (ACTIVE_RIDE_STATUSES.includes(row.status)) setRide(row);
-        },
-      )
-      .subscribe();
+    void (async () => {
+      // Auth token must be set before subscribe or postgres_changes is dropped.
+      const authed = await ensureRealtimeAuth(label);
+      if (!active || !authed) return;
+      const next = supabase
+        .channel(`customer-active-ride-${userId}`)
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `customer_id=eq.${userId}` },
+          payload => {
+            if (!active) return;
+            logRealtimePayload(label, payload);
+            const row = payload.new as Ride;
+            if (ACTIVE_RIDE_STATUSES.includes(row.status)) {
+              setRide(row);
+            } else {
+              setRide(prev => (prev && prev.id === row.id ? null : prev));
+            }
+          },
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'rides', filter: `customer_id=eq.${userId}` },
+          payload => {
+            if (!active) return;
+            logRealtimePayload(label, payload);
+            const row = payload.new as Ride;
+            if (ACTIVE_RIDE_STATUSES.includes(row.status)) setRide(row);
+          },
+        );
+      channel = next;
+      observeChannel(next, label);
+    })();
 
     // Polling reconciles the card when RLS suppresses a Realtime UPDATE.
     const poll = setInterval(() => {
       void load();
-    }, 6000);
+    }, 5000);
 
     return () => {
       active = false;
       mountedRef.current = false;
       clearInterval(poll);
-      void supabase.removeChannel(channel);
+      if (channel) void supabase.removeChannel(channel);
     };
   }, [userId, load]);
 

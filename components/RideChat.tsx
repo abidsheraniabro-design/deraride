@@ -25,11 +25,19 @@ import {
   type RecordingOptions,
 } from 'expo-audio';
 import { File } from 'expo-file-system';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { ChatBubble } from './ChatBubble';
+import { RealtimeDebugLine } from './RealtimeDebugLine';
 import { RideContactCard } from './RideContactCard';
 import { RideLiveMiniMap } from './RideLiveMiniMap';
 import { VoiceBubble } from './VoiceBubble';
+import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
 import { withRetry } from '@/lib/network';
+import {
+  ensureRealtimeAuth,
+  logRealtimePayload,
+  observeChannel,
+} from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 
@@ -46,6 +54,9 @@ type Message = {
 const HEADER_BAR_HEIGHT = 56;
 const MAX_VOICE_SECONDS = 20;
 const MAX_VOICE_MS = MAX_VOICE_SECONDS * 1000;
+const CHAT_POLL_MS = 5000;
+const SEND_FALLBACK_MS = 3000;
+const MESSAGE_COLUMNS = 'id,content,sender_id,created_at,message_type,audio_url,audio_duration';
 
 // Low-bitrate mono AAC in an M4A container (48 kbps, ~120 KB for 20s max).
 const VOICE_RECORDING_OPTIONS: RecordingOptions = {
@@ -117,6 +128,15 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
   const preparedRef = useRef(false);
   const autoStopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopRecordingRef = useRef<(mode: 'send' | 'cancel') => Promise<void>>(async () => {});
+  const sendFallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRealtimeAtRef = useRef(0);
+  const {
+    status: realtimeStatus,
+    setStatus: setRealtimeStatus,
+    lastEventAt,
+    lastEventType,
+    markEvent,
+  } = useRealtimeDebug();
 
   const listRef = useRef<FlatList<Message>>(null);
   // Only follow new messages when the reader is already at the bottom, so
@@ -147,46 +167,135 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
     };
   }, [scrollToEnd]);
 
+  /** Merge messages from the server without clobbering optimistic local rows. */
+  const fetchMessages = useCallback(
+    async (initial: boolean) => {
+      if (!rideId) return;
+      if (initial) {
+        setLoading(true);
+        setLoadError('');
+      }
+      const { data, error } = await supabase
+        .from('messages')
+        .select(MESSAGE_COLUMNS)
+        .eq('ride_id', rideId)
+        .order('created_at', { ascending: true });
+      if (error) {
+        if (initial) {
+          setLoadError(error.message);
+          setLoading(false);
+        } else {
+          console.log('[realtime:chat] fallback poll failed', error.message);
+        }
+        return;
+      }
+      const rows = (data as Message[]) ?? [];
+      setMessages(prev => {
+        const byId = new Map<string, Message>();
+        for (const message of prev) byId.set(message.id, message);
+        for (const message of rows) byId.set(message.id, message);
+        return Array.from(byId.values()).sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+        );
+      });
+      if (initial) {
+        setLoading(false);
+        requestAnimationFrame(() => scrollToEnd(false));
+      }
+    },
+    [rideId, scrollToEnd],
+  );
+
   useEffect(() => {
     if (!rideId) {
       setLoading(false);
       return;
     }
     let active = true;
-    setLoading(true);
-    setLoadError('');
+    let channel: RealtimeChannel | null = null;
+    const label = `chat:${rideId}`;
 
-    void supabase
-      .from('messages')
-      .select('id,content,sender_id,created_at,message_type,audio_url,audio_duration')
-      .eq('ride_id', rideId)
-      .order('created_at', { ascending: true })
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) setLoadError(error.message);
-        else setMessages((data as Message[]) ?? []);
-        setLoading(false);
-        scrollToEnd(false);
+    void fetchMessages(true);
+
+    // Fallback: poll for new messages every 5 seconds while the chat is open,
+    // so messages still arrive even when Realtime is unavailable.
+    const poll = setInterval(() => {
+      if (!active) return;
+      void fetchMessages(false).then(() => {
+        if (active && atBottom.current) scrollToEnd();
       });
+    }, CHAT_POLL_MS);
 
-    const channel = supabase
-      .channel(`ride-chat-${rideId}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages', filter: `ride_id=eq.${rideId}` },
-        payload => {
-          const next = payload.new as Message;
-          setMessages(prev => (prev.some(m => m.id === next.id) ? prev : [...prev, next]));
-          if (atBottom.current) scrollToEnd();
-        },
-      )
-      .subscribe();
+    void (async () => {
+      // Resolve the stored session and set the Realtime access token BEFORE
+      // creating/subscribing the channel. Without this the join payload has no
+      // token, RLS is never evaluated and message INSERTs are dropped.
+      const authed = await ensureRealtimeAuth(label);
+      if (!active) return;
+      if (!authed) {
+        setRealtimeStatus('CHANNEL_ERROR');
+        return;
+      }
+      const next = supabase
+        .channel(`ride-chat-${rideId}`)
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'messages', filter: `ride_id=eq.${rideId}` },
+          payload => {
+            if (!active) return;
+            logRealtimePayload(label, payload);
+            const incoming = payload.new as Message;
+            if (!incoming?.id) return;
+            lastRealtimeAtRef.current = Date.now();
+            markEvent(payload.eventType ?? 'INSERT');
+            setMessages(prev =>
+              prev.some(m => m.id === incoming.id) ? prev : [...prev, incoming],
+            );
+            if (atBottom.current) scrollToEnd();
+          },
+        );
+      channel = next;
+      observeChannel(next, label, status => {
+        if (active) setRealtimeStatus(status);
+      });
+    })();
 
     return () => {
       active = false;
-      void supabase.removeChannel(channel);
+      clearInterval(poll);
+      if (channel) void supabase.removeChannel(channel);
     };
-  }, [rideId, scrollToEnd]);
+  }, [rideId, fetchMessages, markEvent, setRealtimeStatus, scrollToEnd]);
+
+  /**
+   * If no Realtime event arrives within 3 seconds of sending, fetch once so
+   * the other side's reply/echo is never blocked by a dead subscription. The
+   * 5-second poll above keeps running afterwards.
+   */
+  const scheduleSendFallback = useCallback(
+    (sentAt: number) => {
+      if (sendFallbackTimer.current) clearTimeout(sendFallbackTimer.current);
+      sendFallbackTimer.current = setTimeout(() => {
+        sendFallbackTimer.current = null;
+        if (lastRealtimeAtRef.current >= sentAt) return;
+        console.log('[realtime:chat] no realtime event 3s after send; fetching messages');
+        void fetchMessages(false).then(() => {
+          if (atBottom.current) scrollToEnd();
+        });
+      }, SEND_FALLBACK_MS);
+    },
+    [fetchMessages, scrollToEnd],
+  );
+
+  useEffect(
+    () => () => {
+      if (sendFallbackTimer.current) {
+        clearTimeout(sendFallbackTimer.current);
+        sendFallbackTimer.current = null;
+      }
+    },
+    [],
+  );
 
   async function send() {
     const value = text.trim();
@@ -194,10 +303,11 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
     setSending(true);
     setSendError('');
     setText('');
+    const sentAt = Date.now();
     const { data, error } = await supabase
       .from('messages')
       .insert({ ride_id: rideId, sender_id: user.id, content: value, message_type: 'text' })
-      .select('id,content,sender_id,created_at,message_type,audio_url,audio_duration')
+      .select(MESSAGE_COLUMNS)
       .single();
     if (error) {
       setSendError(error.message);
@@ -209,6 +319,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
       setMessages(prev => (prev.some(m => m.id === inserted.id) ? prev : [...prev, inserted]));
       atBottom.current = true;
       scrollToEnd();
+      scheduleSendFallback(sentAt);
     }
     setSending(false);
   }
@@ -345,6 +456,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
       if (uploadError) throw uploadError;
 
       const audioUrl = supabase.storage.from('chat-voice').getPublicUrl(path).data.publicUrl;
+      const sentAt = Date.now();
       const { data, error } = await supabase
         .from('messages')
         .insert({
@@ -355,7 +467,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
           audio_url: audioUrl,
           audio_duration: Number(seconds.toFixed(1)),
         })
-        .select('id,content,sender_id,created_at,message_type,audio_url,audio_duration')
+        .select(MESSAGE_COLUMNS)
         .single();
       if (error) throw error;
 
@@ -364,6 +476,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
         setMessages(prev => (prev.some(m => m.id === inserted.id) ? prev : [...prev, inserted]));
         atBottom.current = true;
         scrollToEnd();
+        scheduleSendFallback(sentAt);
       }
     } catch (error) {
       setSendError(`Voice message not sent: ${errorText(error)}`);
@@ -409,6 +522,12 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
           keyboard resizing continue to use the remaining height. */}
       <RideContactCard rideId={rideId} />
       <RideLiveMiniMap rideId={rideId} />
+      <RealtimeDebugLine
+        label="chat"
+        status={realtimeStatus}
+        lastEventAt={lastEventAt}
+        lastEventType={lastEventType}
+      />
 
       {/* The header above lives inside this screen root, so the KAV frame
           already starts at the top of the window. Passing the header height

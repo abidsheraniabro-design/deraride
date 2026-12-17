@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, usePathname } from 'expo-router';
 import { RatingModal } from './RatingModal';
 import { notifyLocal } from '@/lib/notify';
+import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 
@@ -142,6 +144,8 @@ export function RideStatusAlerts() {
       return;
     }
     let mounted = true;
+    let channel: RealtimeChannel | null = null;
+    const label = `customer-ride-alerts:${user.id}`;
 
     const loadLatest = () => {
       void supabase
@@ -160,30 +164,38 @@ export function RideStatusAlerts() {
     loadLatest();
     const poll = setInterval(loadLatest, POLL_MS);
 
-    const channel = supabase
-      .channel(`customer-ride-alerts-${user.id}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'rides', filter: `customer_id=eq.${user.id}` },
-        payload => {
-          if (!mounted) return;
-          handleRide(payload.new as RideAlertRow);
-        },
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rides', filter: `customer_id=eq.${user.id}` },
-        payload => {
-          if (!mounted) return;
-          handleRide(payload.new as RideAlertRow);
-        },
-      )
-      .subscribe();
+    void (async () => {
+      // Auth token must be set before subscribe or postgres_changes is dropped.
+      const authed = await ensureRealtimeAuth(label);
+      if (!mounted || !authed) return;
+      const next = supabase
+        .channel(`customer-ride-alerts-${user.id}`)
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'rides', filter: `customer_id=eq.${user.id}` },
+          payload => {
+            if (!mounted) return;
+            logRealtimePayload(label, payload);
+            handleRide(payload.new as RideAlertRow);
+          },
+        )
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `customer_id=eq.${user.id}` },
+          payload => {
+            if (!mounted) return;
+            logRealtimePayload(label, payload);
+            handleRide(payload.new as RideAlertRow);
+          },
+        );
+      channel = next;
+      observeChannel(next, label);
+    })();
 
     return () => {
       mounted = false;
       clearInterval(poll);
-      void supabase.removeChannel(channel);
+      if (channel) void supabase.removeChannel(channel);
     };
   }, [user, isCustomer, handleRide]);
 

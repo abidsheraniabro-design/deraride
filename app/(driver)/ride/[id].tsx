@@ -16,18 +16,23 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { MapView } from '@/components/MapView';
+import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideContactCard } from '@/components/RideContactCard';
+import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
 import { cancelRide, releaseRide } from '@/lib/rideActions';
 import { useRideLiveLocation } from '@/lib/rideLive';
+import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
 import { useAuthStore } from '@/store/authStore';
 
 const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
+const FALLBACK_POLL_MS = 5000;
 const STATUS_LABEL: Record<string, string> = {
   accepted: 'Heading to pickup',
   arrived: 'Waiting at pickup',
@@ -54,6 +59,13 @@ export default function DriverRide() {
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
   const routeKey = useRef('');
+  const {
+    status: realtimeStatus,
+    setStatus: setRealtimeStatus,
+    lastEventAt,
+    lastEventType,
+    markEvent,
+  } = useRealtimeDebug();
   const scrollRef = useRef<ScrollView>(null);
   const fareInputRef = useRef<TextInput>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -78,29 +90,72 @@ export default function DriverRide() {
   useEffect(() => {
     if (!id) return;
     let mounted = true;
-    void supabase
-      .from('rides')
-      .select('*')
-      .eq('id', id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (mounted) setRide((data as Ride | null) ?? undefined);
+    let channel: RealtimeChannel | null = null;
+    let terminal = false;
+    const label = `driver-ride:${id}`;
+
+    const applyRide = (row: Ride) => {
+      if (!mounted) return;
+      terminal = row.status === 'completed' || row.status === 'cancelled';
+      setRide(previous => {
+        if (!previous) return row;
+        return JSON.stringify(previous) === JSON.stringify(row) ? previous : row;
       });
-    const channel = supabase
-      .channel(`driver-ride-db-${id}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
-        payload => {
-          if (mounted) setRide(payload.new as Ride);
-        },
-      )
-      .subscribe();
+    };
+
+    const loadRide = async () => {
+      const { data, error } = await supabase.from('rides').select('*').eq('id', id).maybeSingle();
+      if (!mounted) return;
+      if (error) {
+        console.log('[driver-ride] fallback fetch failed', error.message);
+        return;
+      }
+      if (data) applyRide(data as Ride);
+    };
+
+    void loadRide();
+
+    // Fallback: refresh the ride every 5 seconds while pending/active so
+    // customer cancellations and status changes still show up without Realtime.
+    const poll = setInterval(() => {
+      if (!terminal) void loadRide();
+    }, FALLBACK_POLL_MS);
+
+    void (async () => {
+      // Set the Realtime access token BEFORE creating/subscribing the channel.
+      const authed = await ensureRealtimeAuth(label);
+      if (!mounted) return;
+      if (!authed) {
+        setRealtimeStatus('CHANNEL_ERROR');
+        return;
+      }
+      const next = supabase
+        .channel(`driver-ride-db-${id}`)
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
+          payload => {
+            if (!mounted) return;
+            logRealtimePayload(label, payload);
+            const row = payload.new as Ride;
+            if (row?.id) {
+              applyRide(row);
+              markEvent(payload.eventType ?? 'UPDATE');
+            }
+          },
+        );
+      channel = next;
+      observeChannel(next, label, status => {
+        if (mounted) setRealtimeStatus(status);
+      });
+    })();
+
     return () => {
       mounted = false;
-      void supabase.removeChannel(channel);
+      clearInterval(poll);
+      if (channel) void supabase.removeChannel(channel);
     };
-  }, [id]);
+  }, [id, markEvent, setRealtimeStatus]);
 
   const isActive = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
   const live = useRideLiveLocation({
@@ -301,6 +356,13 @@ export default function DriverRide() {
           </Text>
         </View>
       </View>
+
+      <RealtimeDebugLine
+        label="ride"
+        status={realtimeStatus}
+        lastEventAt={lastEventAt}
+        lastEventType={lastEventType}
+      />
 
       <View style={styles.mapBox}>
         {mapCenter ? (
