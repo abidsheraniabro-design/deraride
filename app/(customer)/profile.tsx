@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { UpdateSection } from '@/components/UpdateSection';
 import { signOut } from '@/lib/auth';
 import { isValidPakistaniMobile, normalizePhoneInput } from '@/lib/contact';
 import { compressImageFile, readCompressedBase64, uploadBase64Image } from '@/lib/images';
@@ -306,6 +307,8 @@ export default function Profile() {
               : 'Save profile'}
         </Text>
       </Pressable>
+
+      <UpdateSection />
 
       <Pressable
         onPress={async () => {

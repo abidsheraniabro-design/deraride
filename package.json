@@ -1,6 +1,6 @@
 {
   "name": "deraride",
-  "version": "1.0.14",
+  "version": "1.0.15",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -17,11 +17,14 @@
     "@supabase/supabase-js": "^2.57.4",
     "base64-arraybuffer": "^1.0.2",
     "expo": "^54.0.0",
+    "expo-application": "~7.0.8",
     "expo-audio": "~1.1.1",
     "expo-auth-session": "^7.0.0",
+    "expo-constants": "~18.0.14",
     "expo-file-system": "^19.0.0",
     "expo-image-manipulator": "~14.0.8",
     "expo-image-picker": "^17.0.0",
+    "expo-intent-launcher": "~13.0.8",
     "expo-location": "^19.0.0",
     "expo-notifications": "^0.32.0",
     "expo-router": "^6.0.0",

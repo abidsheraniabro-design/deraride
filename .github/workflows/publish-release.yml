@@ -54,16 +54,15 @@ jobs:
           if [ -z "$TARGET" ]; then TARGET=$(git rev-parse HEAD); fi
           NOTES=$(mktemp)
           cat > "$NOTES" <<'EOF'
-          Dera Ride v1.0.13
+          Dera Ride v1.0.15
 
-          - Keyboard handling for every text input (booking search/suggestions, profile, driver setup, agreed fare, chat) using resize mode with scroll-to-input.
-          - Customer floating active/pending ride card on Home: status, driver, elapsed time, pickup → drop, Track & Chat, and confirmed Cancel that clears the card and lets you book again.
-          - Ride History is actionable: tap active rides to open or cancel; completed/cancelled rides stay read-only.
-          - Driver online floating bubble and panel: active ride actions (Arrived / Start / Complete, agreed fare, chat, call/WhatsApp, cancel/release) plus nearby pending requests with out-of-range badge and Accept / Chat / Hide.
-          - Stuck-ride prevention: both customer and driver can cancel active rides with confirmation; drivers can release accepted/arrived rides back to pending. Realtime updates reflect on the other side; completion clears floating UI and keeps the rating flow.
-          - Requires Supabase migration `supabase/migrations/0008_active_ride_control.sql`.
+          - Permanent release signing: built with the stable upload keystore (not a throwaway debug key), so v1.0.15 and every later release install in place without uninstalling.
+          - In-app updater: checks GitHub Releases on launch/foreground, shows "New Version vX.Y.Z Available", downloads app-release.apk with progress % and opens Android's installer. If "Install unknown apps" is blocked, the app shows guidance and an Open Settings button.
+          - Profile → About Dera Ride: current version, latest GitHub version, last check status and manual "Check for Updates".
+          - Keeps all v1.0.14 features: Realtime auth fix with diagnostics/polling fallbacks, Google OAuth, booking + cooldown, Hide/Skip, negotiable + agreed fare, two-way live location, chat + voice notes, contact card, ratings + scoreboard, floating cards, keyboard-safe inputs and legal site.
+          - Requires the migrations already applied through `0009_realtime_auth_grants.sql`.
 
-          Note: CI signs each build with a fresh key, so uninstall any older Dera Ride APK before installing this one.
+          Note: v1.0.14 was signed with a throwaway key, so uninstall v1.0.14 one final time before installing v1.0.15. Future versions install as normal in-place upgrades.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber

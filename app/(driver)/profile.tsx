@@ -2,6 +2,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
+import { UpdateSection } from '@/components/UpdateSection';
 import { signOut } from '@/lib/auth';
 import { useAuthStore } from '@/store/authStore';
 
@@ -58,6 +59,8 @@ export default function DriverProfile() {
         <Ionicons name="speedometer-outline" size={18} color="#1f8a70" />
         <Text style={styles.secondaryText}>Back to dashboard</Text>
       </Pressable>
+
+      <UpdateSection />
 
       <Pressable
         onPress={async () => {

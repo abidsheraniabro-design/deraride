@@ -1,0 +1,238 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  checkForUpdate,
+  getCachedUpdateCheck,
+  getCurrentVersion,
+  showUpdatePrompt,
+  type UpdateCheckResult,
+} from '@/lib/updater';
+
+function formatClock(value: number): string {
+  const date = new Date(value);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function statusLabel(result: UpdateCheckResult | null, checking: boolean): string {
+  if (checking) return 'Checking GitHub Releases…';
+  if (!result) return 'Not checked yet';
+  if (result.updateAvailable && result.latest) return `Update available: v${result.latest.version}`;
+  if (result.error && !result.latest) return `Check failed: ${result.error}`;
+  if (result.latest) return 'You are on the latest version';
+  return 'No releases published yet';
+}
+
+/**
+ * About / updates card shown on the customer and driver profile screens:
+ * current installed version, latest GitHub release, last check status and a
+ * manual "Check for Updates" button.
+ */
+export function UpdateSection() {
+  const [currentVersion] = useState(() => getCurrentVersion());
+  const [result, setResult] = useState<UpdateCheckResult | null>(null);
+  const [checking, setChecking] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void getCachedUpdateCheck().then(cached => {
+      if (mountedRef.current && cached) setResult(cached);
+    });
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const checkNow = useCallback(async () => {
+    if (checking) return;
+    setChecking(true);
+    const next = await checkForUpdate({ force: true });
+    if (!mountedRef.current) return;
+    setResult(next);
+    setChecking(false);
+    if (next.updateAvailable && next.latest) {
+      // Opens the same modal used by the automatic check, even if the user
+      // previously tapped "Later" for this version.
+      showUpdatePrompt(next.latest);
+    }
+  }, [checking]);
+
+  const latestLabel = result?.latestVersion ? `v${result.latestVersion}` : '—';
+  const label = statusLabel(result, checking);
+  const hasUpdate = Boolean(result?.updateAvailable && result.latest);
+  const showError = Boolean(result?.error && !checking);
+
+  return (
+    <View style={styles.card} accessibilityLabel="App updates">
+      <View style={styles.titleRow}>
+        <View style={styles.iconCircle}>
+          <Ionicons name="information-circle-outline" size={20} color="#1f8a70" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>About Dera Ride</Text>
+          <Text style={styles.subtitle}>Developed by Abid Sherani</Text>
+        </View>
+        <Text style={styles.versionBadge}>v{currentVersion}</Text>
+      </View>
+
+      <View style={styles.infoBox}>
+        <View style={styles.infoRow}>
+          <Text style={styles.infoLabel}>Current</Text>
+          <Text style={styles.infoValue}>v{currentVersion}</Text>
+        </View>
+        <View style={styles.infoRow}>
+          <Text style={styles.infoLabel}>Latest on GitHub</Text>
+          <Text style={[styles.infoValue, hasUpdate && styles.infoValueNew]}>{latestLabel}</Text>
+        </View>
+        <View style={styles.infoRow}>
+          <Text style={styles.infoLabel}>Last check</Text>
+          <Text style={styles.infoValue}>
+            {result ? `${formatClock(result.checkedAt)}${result.fromCache ? ' (cached)' : ''}` : '—'}
+          </Text>
+        </View>
+      </View>
+
+      <Text style={[styles.status, hasUpdate && styles.statusNew, showError && styles.statusError]}>
+        {label}
+      </Text>
+      {result?.error && result.latest ? (
+        <Text style={styles.errorDetail}>Last check issue: {result.error}</Text>
+      ) : null}
+
+      <Pressable
+        onPress={() => void checkNow()}
+        disabled={checking}
+        accessibilityRole="button"
+        accessibilityLabel="Check for Updates"
+        style={[styles.button, checking && styles.buttonBusy]}
+      >
+        {checking ? (
+          <ActivityIndicator size="small" color="#1f8a70" />
+        ) : (
+          <Ionicons name="refresh-outline" size={17} color="#1f8a70" />
+        )}
+        <Text style={styles.buttonText}>{checking ? 'Checking…' : 'Check for Updates'}</Text>
+      </Pressable>
+
+      <Text style={styles.hint}>
+        {hasUpdate
+          ? `Tap Check for Updates to review and install v${result?.latest?.version}.`
+          : 'Dera Ride checks GitHub Releases for signed APK updates. New versions install over the air on Android.'}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#e2e8f0',
+    padding: 16,
+    gap: 10,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#eef7f4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: {
+    color: '#0f172a',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  subtitle: {
+    color: '#64748b',
+    fontSize: 12,
+    marginTop: 1,
+  },
+  versionBadge: {
+    color: '#1f8a70',
+    fontSize: 12.5,
+    fontWeight: '800',
+    backgroundColor: '#eef7f4',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  infoBox: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#e2e8f0',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
+  },
+  infoLabel: {
+    color: '#64748b',
+    fontSize: 12.5,
+  },
+  infoValue: {
+    color: '#0f172a',
+    fontSize: 12.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  infoValueNew: {
+    color: '#1f8a70',
+  },
+  status: {
+    color: '#334155',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  statusNew: {
+    color: '#1f8a70',
+  },
+  statusError: {
+    color: '#b91c1c',
+  },
+  errorDetail: {
+    color: '#b91c1c',
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  button: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 12,
+    borderRadius: 11,
+    backgroundColor: '#eef7f4',
+    borderWidth: 1,
+    borderColor: '#1f8a70',
+  },
+  buttonBusy: {
+    opacity: 0.75,
+  },
+  buttonText: {
+    color: '#1f8a70',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  hint: {
+    color: '#64748b',
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+});

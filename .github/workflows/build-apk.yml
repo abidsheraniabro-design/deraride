@@ -43,7 +43,7 @@ jobs:
           EXPO_PUBLIC_NOMINATIM_URL: https://nominatim.openstreetmap.org
           EXPO_PUBLIC_APP_SCHEME: deraride
         run: CI=1 pnpm exec expo prebuild --platform android
-      - name: Verify release network hardening (Proguard keep rules + INTERNET permission)
+      - name: Verify release network hardening (Proguard keep rules + manifest permissions)
         run: |
           set -euo pipefail
           RULES=android/app/proguard-rules.pro
@@ -60,7 +60,7 @@ jobs:
           -keep public class com.facebook.react.** { public *; }
           EOF
           MANIFEST=android/app/src/main/AndroidManifest.xml
-          for perm in INTERNET CAMERA; do
+          for perm in INTERNET CAMERA REQUEST_INSTALL_PACKAGES; do
             if ! grep -q "android.permission.$perm" "$MANIFEST"; then
               sed -i "s|<application|<uses-permission android:name=\"android.permission.$perm\"/>\\n  <application|" "$MANIFEST"
             fi
@@ -69,9 +69,24 @@ jobs:
           grep -q 'com.facebook.react.modules.network' "$RULES"
           grep -q 'proguard-rules.pro' android/app/build.gradle
           grep -q 'proguardFiles' android/app/build.gradle
-          echo "Release hardening verified: Proguard rules wired into Gradle; main-manifest INTERNET and CAMERA permissions present."
-      - name: Generate keystore used by the release signing config
-        run: keytool -genkeypair -v -keystore android/app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          echo "Release hardening verified: Proguard rules wired into Gradle; main-manifest INTERNET, CAMERA and REQUEST_INSTALL_PACKAGES permissions present."
+      - name: Decode permanent release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing"; exit 1; }
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "::error::ANDROID_KEYSTORE_PASSWORD secret is missing"; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo "::error::ANDROID_KEY_ALIAS secret is missing"; exit 1; }
+          rm -f android/app/release.keystore android/app/debug.keystore
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          test -s android/app/release.keystore || { echo "::error::android/app/release.keystore is missing or empty after decoding ANDROID_KEYSTORE_BASE64"; exit 1; }
+          keytool -list -keystore android/app/release.keystore -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          echo "Permanent release keystore decoded and validated ($(stat -c%s android/app/release.keystore) bytes)."
+      - name: Patch Android release signing config
+        run: node scripts/patch-android-signing.mjs
       - name: Build standalone release APK with embedded JavaScript bundle
         env:
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
@@ -79,8 +94,48 @@ jobs:
           EXPO_PUBLIC_OSRM_URL: https://router.project-osrm.org
           EXPO_PUBLIC_NOMINATIM_URL: https://nominatim.openstreetmap.org
           EXPO_PUBLIC_APP_SCHEME: deraride
-        run: cd android && ./gradlew assembleRelease
-      - name: Verify the release APK embeds the env, chat and resize mode
+          ANDROID_KEYSTORE_FILE: android/app/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "::error::ANDROID_KEYSTORE_PASSWORD secret is missing"; exit 1; }
+          test -n "$ANDROID_KEY_PASSWORD" || { echo "::error::ANDROID_KEY_PASSWORD secret is missing"; exit 1; }
+          test -s "$ANDROID_KEYSTORE_FILE" || { echo "::error::Release keystore file $ANDROID_KEYSTORE_FILE is missing"; exit 1; }
+          cd android && ./gradlew assembleRelease
+      - name: Verify APK signature (permanent release key, never the debug cert)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apk-signature.txt"
+          echo "Signing certificate:"
+          if ! keytool -printcert -jarfile "$APK" | tee "$RUNNER_TEMP/apk-cert.txt"; then
+            echo "keytool could not read a v1 JAR signature from the APK; using apksigner certificate output instead."
+            cp "$RUNNER_TEMP/apk-signature.txt" "$RUNNER_TEMP/apk-cert.txt"
+          fi
+
+          APK_SHA256=$(sed -n 's/.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-signature.txt" | head -1 | tr -d ':\r\n ' | tr 'a-f' 'A-F')
+          KEY_SHA256=$(keytool -list -v -keystore android/app/release.keystore -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | sed -n 's/.*SHA256: //p' | head -1 | tr -d ':\r\n ' | tr 'a-f' 'A-F')
+          test -n "$APK_SHA256" || { echo "::error::Could not read the APK signer SHA-256 fingerprint"; exit 1; }
+          test -n "$KEY_SHA256" || { echo "::error::Could not read the permanent keystore SHA-256 fingerprint"; exit 1; }
+          test "$APK_SHA256" = "$KEY_SHA256" || { echo "::error::APK signer does not match the permanent release keystore (APK=$APK_SHA256 keystore=$KEY_SHA256)"; exit 1; }
+          if grep -qi 'CN=Android Debug' "$RUNNER_TEMP/apk-cert.txt" || grep -qi 'CN=Android Debug' "$RUNNER_TEMP/apk-signature.txt"; then
+            echo "::error::APK is signed with the Android debug certificate"; exit 1
+          fi
+          FINGERPRINT=$(printf '%s' "$APK_SHA256" | sed 's/../&:/g; s/:$//')
+          echo "Verified signer matches the permanent release keystore (not debug)."
+          echo "Release signing fingerprint (SHA-256): $FINGERPRINT"
+          echo "### Release APK signing fingerprint (SHA-256)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "$FINGERPRINT" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the release APK embeds the env, updater, RPCs, chat and resize mode
         env:
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
@@ -89,16 +144,32 @@ jobs:
           APK=android/app/build/outputs/apk/release/app-release.apk
           AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
           EXPECTED_VERSION=$(node -p "require('./app.json').expo.version")
-          VERSION_NAME=$("$AAPT2" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+          EXPECTED_VERSION_CODE=$(node -p "require('./app.json').expo.android.versionCode")
+          BADGING=$("$AAPT2" dump badging "$APK")
+          VERSION_NAME=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+          VERSION_CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | head -1)
           test "$VERSION_NAME" = "$EXPECTED_VERSION" || { echo "::error::APK versionName $VERSION_NAME does not match app.json $EXPECTED_VERSION"; exit 1; }
+          test "$VERSION_CODE" = "$EXPECTED_VERSION_CODE" || { echo "::error::APK versionCode $VERSION_CODE does not match app.json $EXPECTED_VERSION_CODE"; exit 1; }
+          test "$VERSION_CODE" -gt 1 || { echo "::error::APK versionCode $VERSION_CODE must be greater than 1 for in-place updates"; exit 1; }
+
+          APK_SIZE=$(stat -c%s "$APK")
+          APK_MB=$(awk -v bytes="$APK_SIZE" 'BEGIN { printf "%.1f", bytes / 1000000 }')
+          echo "APK size: $APK_MB MB ($APK_SIZE bytes)"
+          test "$APK_SIZE" -ge 60000000 || { echo "::error::APK is unexpectedly small ($APK_MB MB)"; exit 1; }
+          test "$APK_SIZE" -le 80000000 || { echo "::error::APK is unexpectedly large ($APK_MB MB)"; exit 1; }
 
           unzip -p "$APK" assets/index.android.bundle > "$RUNNER_TEMP/index.android.bundle"
           grep -qF "$EXPO_PUBLIC_SUPABASE_URL" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Supabase URL"; exit 1; }
           grep -qF "$EXPO_PUBLIC_SUPABASE_ANON_KEY" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Supabase anon key"; exit 1; }
           grep -qF "https://router.project-osrm.org" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the OSRM URL"; exit 1; }
           grep -qF "https://nominatim.openstreetmap.org" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Nominatim URL"; exit 1; }
+          grep -qF "book_ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the book_ride RPC"; exit 1; }
+          grep -qF "cancel_ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the cancel_ride RPC"; exit 1; }
+          grep -qF "release_ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the release_ride RPC"; exit 1; }
           grep -qF "ride-chat-" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ride chat screen"; exit 1; }
           grep -qF "ride-contact-ride-" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ride chat contact header"; exit 1; }
+          grep -qF "message_type" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain chat message types"; exit 1; }
+          grep -qF "audio_url" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain chat voice fields"; exit 1; }
           grep -qF "driver-pending-" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver pending ride channel"; exit 1; }
           grep -qF "Out of range" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the out-of-range popup badge"; exit 1; }
           grep -qF "Chat / Negotiate" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the popup chat/negotiate action"; exit 1; }
@@ -109,16 +180,23 @@ jobs:
           grep -qF "Rate your ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the rating modal"; exit 1; }
           grep -qF "Your scoreboard" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver scoreboard"; exit 1; }
           grep -qF "exchangeCodeForSession" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the OAuth code exchange"; exit 1; }
+          grep -qF "abidsheraniabro-design/deraride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the updater repository"; exit 1; }
+          grep -qF "deraride-update.apk" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the updater APK path"; exit 1; }
+          grep -qF "Check for Updates" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the manual Check for Updates button"; exit 1; }
+          grep -qF "New Version v" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the update prompt title"; exit 1; }
+          grep -qF "application/vnd.android.package-archive" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the APK installer MIME type"; exit 1; }
+          grep -qF "Developed by Abid Sherani" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the attribution"; exit 1; }
 
           PERMISSIONS=$("$AAPT2" dump permissions "$APK")
           echo "$PERMISSIONS" | grep -qF "android.permission.INTERNET" || { echo "::error::Release APK does not declare android.permission.INTERNET"; exit 1; }
           echo "$PERMISSIONS" | grep -qF "android.permission.CAMERA" || { echo "::error::Release APK does not declare android.permission.CAMERA"; exit 1; }
+          echo "$PERMISSIONS" | grep -qF "android.permission.REQUEST_INSTALL_PACKAGES" || { echo "::error::Release APK does not declare android.permission.REQUEST_INSTALL_PACKAGES"; exit 1; }
 
           MANIFEST=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$APK")
           echo "$MANIFEST" | grep -qF "windowSoftInputMode" || { echo "::error::Manifest has no windowSoftInputMode"; exit 1; }
           echo "$MANIFEST" | grep -qF "0x00000010" || { echo "::error::Manifest does not use adjustResize (0x10)"; exit 1; }
           echo "$MANIFEST" | grep -qE 'scheme.*="deraride"' || { echo "::error::Manifest has no deraride deep-link scheme"; exit 1; }
 
-          echo "APK verified: versionName=$VERSION_NAME, bundle has Supabase URL+anon key, OSRM, Nominatim, ride-chat, ride-contact header, driver request popup, live location, ride alerts, rating modal, driver scoreboard, OAuth exchange, INTERNET+CAMERA permissions, adjustResize, deraride scheme"
+          echo "APK verified: versionName=$VERSION_NAME versionCode=$VERSION_CODE size=$APK_MB MB, bundle has Supabase URL+anon key, OSRM, Nominatim, book_ride/cancel_ride/release_ride RPCs, chat+voice, contact header, driver request popup, live location, ride alerts, rating modal, driver scoreboard, OAuth exchange, in-app updater (GitHub Releases + installer intent + Check for Updates), attribution, INTERNET+CAMERA+REQUEST_INSTALL_PACKAGES permissions, adjustResize, deraride scheme"
       - uses: actions/upload-artifact@v4
         with: { name: deraride-release-apk, path: android/app/build/outputs/apk/release/*.apk }

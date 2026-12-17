@@ -92,8 +92,8 @@ android {
         applicationId 'com.deraride.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0.0"
+        versionCode 15
+        versionName "1.0.15"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -104,6 +104,30 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // DERA_RIDE_PERMANENT_RELEASE_SIGNING
+        release {
+            // Permanent Dera Ride upload key, supplied by CI secrets at build time.
+            def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_FILE") ?: "android/app/release.keystore"
+            def releaseKeystoreFile = new File(releaseKeystorePath)
+            if (!releaseKeystoreFile.isAbsolute()) {
+                def releaseKeystoreCandidates = [
+                    new File(rootProject.projectDir.parentFile, releaseKeystorePath),
+                    new File(rootProject.projectDir, releaseKeystorePath),
+                    new File(projectDir, releaseKeystorePath)
+                ]
+                releaseKeystoreFile = releaseKeystoreCandidates.find { it.exists() } ?: releaseKeystoreCandidates[0]
+            }
+            if (!releaseKeystoreFile.exists()) {
+                throw new GradleException("Release keystore not found at " + releaseKeystoreFile.absolutePath + ". Decode ANDROID_KEYSTORE_BASE64 there and set ANDROID_KEYSTORE_FILE before building a release.")
+            }
+            storeFile releaseKeystoreFile
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+            keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: ""
+            keyPassword System.getenv("ANDROID_KEY_PASSWORD") ?: ""
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
+        }
     }
     buildTypes {
         debug {
@@ -112,7 +136,7 @@ android {
         release {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds
