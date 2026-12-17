@@ -39,6 +39,7 @@ type Manager = {
   state: RideLiveState;
   closed: boolean;
   sharingStarted: boolean;
+  subscribed: boolean;
   liveLoaded: boolean;
   lastDbWrite: number;
   dbDisabled: boolean;
@@ -160,7 +161,7 @@ function startSharing(manager: Manager) {
       patch(manager, { driver: coords, error: null });
       try {
         await setDriverLive(manager.userId, coords, true);
-        if (channel) {
+        if (channel && manager.subscribed) {
           await channel.send({
             type: 'broadcast',
             event: 'location',
@@ -174,7 +175,7 @@ function startSharing(manager: Manager) {
     }
     patch(manager, { customer: coords, error: null });
     try {
-      if (channel) {
+      if (channel && manager.subscribed) {
         await channel.send({
           type: 'broadcast',
           event: 'customer_location',
@@ -275,12 +276,15 @@ async function connectManager(manager: Manager) {
     loadDriverLiveRow(manager);
   }
 
+  // Start the location watcher even if the channel never subscribes: the
+  // driver still writes `drivers_live` (and the customer mirrors their point
+  // into `rides`), so the 5s polling fallback keeps the map moving.
+  startSharing(manager);
+
   observeChannel(channel, label, status => {
+    manager.subscribed = status === 'SUBSCRIBED';
     patch(manager, { status });
-    if (status === 'SUBSCRIBED') {
-      loadDriverLiveRow(manager);
-      startSharing(manager);
-    }
+    if (status === 'SUBSCRIBED') loadDriverLiveRow(manager);
   });
 }
 
@@ -303,6 +307,7 @@ function createManager(
     state: EMPTY,
     closed: false,
     sharingStarted: false,
+    subscribed: false,
     liveLoaded: false,
     lastDbWrite: 0,
     dbDisabled: false,
