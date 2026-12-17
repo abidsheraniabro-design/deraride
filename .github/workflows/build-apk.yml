@@ -180,6 +180,10 @@ jobs:
           grep -qF "Rate your ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the rating modal"; exit 1; }
           grep -qF "Your scoreboard" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver scoreboard"; exit 1; }
           grep -qF "exchangeCodeForSession" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the OAuth code exchange"; exit 1; }
+          grep -qF "deraride://auth-callback" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the exact OAuth callback redirect"; exit 1; }
+          grep -qF "drivers_live" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the drivers_live live marker query"; exit 1; }
+          grep -qF "How will you use Dera Ride?" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the role selection screen"; exit 1; }
+          grep -qF "Book a ride & negotiate in chat" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the role card subtitles"; exit 1; }
           grep -qF "abidsheraniabro-design/deraride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the updater repository"; exit 1; }
           grep -qF "deraride-update.apk" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the updater APK path"; exit 1; }
           grep -qF "Check for Updates" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the manual Check for Updates button"; exit 1; }

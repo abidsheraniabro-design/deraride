@@ -54,15 +54,20 @@ jobs:
           if [ -z "$TARGET" ]; then TARGET=$(git rev-parse HEAD); fi
           NOTES=$(mktemp)
           cat > "$NOTES" <<'EOF'
-          Dera Ride v1.0.15
+          Dera Ride v1.0.16
 
-          - Permanent release signing: built with the stable upload keystore (not a throwaway debug key), so v1.0.15 and every later release install in place without uninstalling.
-          - In-app updater: checks GitHub Releases on launch/foreground, shows "New Version vX.Y.Z Available", downloads app-release.apk with progress % and opens Android's installer. If "Install unknown apps" is blocked, the app shows guidance and an Open Settings button.
-          - Profile → About Dera Ride: current version, latest GitHub version, last check status and manual "Check for Updates".
-          - Keeps all v1.0.14 features: Realtime auth fix with diagnostics/polling fallbacks, Google OAuth, booking + cooldown, Hide/Skip, negotiable + agreed fare, two-way live location, chat + voice notes, contact card, ratings + scoreboard, floating cards, keyboard-safe inputs and legal site.
-          - Requires the migrations already applied through `0009_realtime_auth_grants.sql`.
+          Critical bug fixes:
+          - Customer "Cancel ride" now calls the `cancel_ride` RPC with `customer_cancelled` only (no direct rides.update fallback), shows a button spinner, displays the exact error message on failure, and immediately clears the active ride + floating card on success so you can book again.
+          - Driver Cancel / Release use `cancel_ride` and `release_ride` RPCs with visible errors and clean panel/ride reset.
+          - Google OAuth loop fixed: `maybeCompleteAuthSession()` at top level, exact `deraride://auth-callback` redirect in both Supabase and the browser session, one-time deduplicated callback exchange, cold-start deep-link handling, and no login bounce while the saved session restores.
+          - Driver live marker: customer ride fetches the assigned driver's latest `drivers_live` row on mount, fits the map to pickup + drop + driver, listens to `drivers_live` and `ride:{ride_id}` broadcasts, keeps 5s polling, and the driver upserts `drivers_live` every 5s while online.
 
-          Note: v1.0.14 was signed with a throwaway key, so uninstall v1.0.14 one final time before installing v1.0.15. Future versions install as normal in-place upgrades.
+          Premium UI:
+          - New scenic green mountain-valley / snow-peak / blue-sky backdrop on Login, Role Selection and as a compact hero on Customer Home and Driver Dashboard with readable gradient overlays.
+          - Glassmorphic neon Role Selection cards: Customer with a cyan/teal neon traveller + suitcase icon ("Book a ride & negotiate in chat"), Driver with a red/orange neon car icon ("Go online, accept rides & earn"), with glow borders, depth and press animations.
+          - Frosted cards, status chips, glowing active-ride card and driver bubble, refined WhatsApp-style chat bubbles, voice notes and contact card.
+
+          Built with the permanent release keystore (SHA-256 B0:A4:24:E4:CA:0C:D1:1C:87:BE:CC:9A:5D:2A:4C:46:06:1A:F3:FF:AE:A3:66:D4:19:9F:A8:67:DB:61:82:24), so v1.0.15 users update in place without uninstalling. In-app auto-updater and Profile → About Dera Ride Check for Updates are included.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber

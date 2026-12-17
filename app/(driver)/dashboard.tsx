@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +10,7 @@ import { DriverOnlinePanel } from '@/components/DriverOnlinePanel';
 import { DriverRequestPopup } from '@/components/DriverRequestPopup';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
+import { ScenicHero } from '@/components/ScenicBackdrop';
 import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
 import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
 import { placeText } from '@/lib/contact';
@@ -93,6 +95,7 @@ export default function Dashboard() {
   // Ride IDs this driver hid/skipped: stored locally in AsyncStorage and in the
   // ride_hides table so the same request never pops up again for this driver.
   const hiddenRef = useRef<Set<string>>(new Set());
+  const latestCoordsRef = useRef<Coordinates | null>(null);
 
   const setIncoming = useCallback((ride: Ride | null) => {
     incomingRef.current = ride;
@@ -310,12 +313,20 @@ export default function Dashboard() {
     let subscription: { remove: () => void } | undefined;
     void watchLocation(async coords => {
       if (!active) return;
+      latestCoordsRef.current = coords;
       setDriverCoords(coords);
       try { await setDriverLive(user.id, coords, true); }
       catch (error) { if (active) { setOnline(false); Alert.alert('Location update failed', error instanceof Error ? error.message : 'Could not share your location.'); } }
     }).then(value => { if (active) subscription = value; else value.remove(); })
       .catch(error => { if (active) { setOnline(false); Alert.alert('Location unavailable', error instanceof Error ? error.message : 'Location permission is required.'); } });
-    return () => { active = false; subscription?.remove(); };
+    // Heartbeat: keep the drivers_live row fresh every 5 seconds so the
+    // customer's map always sees an up-to-date driver marker.
+    const heartbeat = setInterval(() => {
+      if (!active || !latestCoordsRef.current) return;
+      void setDriverLive(user.id, latestCoordsRef.current, true)
+        .catch(error => console.log('[driver-dashboard] drivers_live heartbeat failed', error instanceof Error ? error.message : error));
+    }, FALLBACK_POLL_MS);
+    return () => { active = false; clearInterval(heartbeat); subscription?.remove(); };
   }, [online, user]);
 
   async function toggleOnline() {
@@ -324,6 +335,7 @@ export default function Dashboard() {
     try {
       if (!online) {
         const coords = await getCurrentLocation();
+        latestCoordsRef.current = coords;
         setDriverCoords(coords);
         const { data, error } = await supabase.from('driver_profiles').update({ is_online: true }).eq('user_id', user.id).select('user_id').maybeSingle();
         if (error) throw error;
@@ -412,7 +424,7 @@ export default function Dashboard() {
   async function releaseActiveRide(ride: Ride) {
     if (!user || cancellingRide) return;
     setCancellingRide(true);
-    const { error } = await releaseRide(ride.id, user.id);
+    const { error } = await releaseRide(ride.id);
     setCancellingRide(false);
     if (error) {
       Alert.alert('Could not release ride', error);
@@ -460,19 +472,84 @@ export default function Dashboard() {
         : 'You are offline';
 
   if (!user) return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}><Text>Please sign in again.</Text></View>;
-  return <View style={{ flex: 1, backgroundColor: '#f8fafc' }}>
-    <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 130, gap: 14 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={{ fontSize: 28, fontWeight: '800' }}>Driver dashboard</Text>
-        <View style={{ flexDirection: 'row', gap: 12 }}>
-          <Pressable onPress={() => router.push('/(driver)/earnings')}><Text style={{ color: '#1f8a70', fontWeight: '700' }}>Earnings</Text></Pressable>
-          <Pressable onPress={() => router.push('/(driver)/profile')}><Text style={{ color: '#1f8a70', fontWeight: '700' }}>Profile</Text></Pressable>
+  return <View style={styles.root}>
+    <ScenicHero
+      style={{
+        paddingTop: insets.top + 10,
+        paddingBottom: 14,
+        paddingHorizontal: 16,
+      }}
+    >
+      <View style={styles.heroRow}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.heroKicker}>DERA RIDE · DRIVER</Text>
+          <Text style={styles.heroTitle}>Driver dashboard</Text>
+        </View>
+        <View style={styles.heroLinks}>
+          <Pressable
+            onPress={() => router.push('/(driver)/earnings')}
+            accessibilityRole="button"
+            accessibilityLabel="Earnings"
+            style={styles.heroLinkBtn}
+          >
+            <Ionicons name="wallet-outline" size={14} color="#ccfbf1" />
+            <Text style={styles.heroLinkText}>Earnings</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push('/(driver)/profile')}
+            accessibilityRole="button"
+            accessibilityLabel="Profile"
+            style={styles.heroLinkBtn}
+          >
+            <Ionicons name="person-outline" size={14} color="#ccfbf1" />
+            <Text style={styles.heroLinkText}>Profile</Text>
+          </Pressable>
         </View>
       </View>
-      <Pressable disabled={busy || loading} onPress={toggleOnline} style={{ padding: 16, borderRadius: 12, backgroundColor: online ? '#e76f51' : '#1f8a70', opacity: busy || loading ? .7 : 1 }}>
-        <Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>{busy ? 'Updating…' : online ? 'Go Offline' : 'Go Online'}</Text>
-      </Pressable>
-      <Text style={{ color: online ? '#1f8a70' : '#64748b' }}>{online ? 'Online · sharing location every 5 seconds' : 'Offline · location is not shared'}</Text>
+    </ScenicHero>
+    <ScrollView contentContainerStyle={styles.content}>
+      <View style={styles.statusCard}>
+        <View style={styles.statusHeaderRow}>
+          <View style={[styles.statusChip, online ? styles.statusChipOnline : styles.statusChipOffline]}>
+            <View style={[styles.statusChipDot, { backgroundColor: online ? '#5eead4' : '#94a3b8' }]} />
+            <Text style={[styles.statusChipText, { color: online ? '#0f766e' : '#475569' }]}>
+              {online ? 'ONLINE' : 'OFFLINE'}
+            </Text>
+          </View>
+          {busy ? <ActivityIndicator size="small" color="#1f8a70" /> : null}
+        </View>
+        <Text style={styles.statusTitle}>
+          {online ? 'Sharing location every 5 seconds' : 'You are offline'}
+        </Text>
+        <Text style={styles.statusSubtitle}>
+          {online
+            ? 'Online · sharing location every 5 seconds'
+            : 'Offline · location is not shared'}
+        </Text>
+        <Pressable
+          disabled={busy || loading}
+          onPress={toggleOnline}
+          accessibilityRole="button"
+          accessibilityLabel={online ? 'Go Offline' : 'Go Online'}
+          style={({ pressed }) => [
+            styles.toggleWrap,
+            pressed && !busy && !loading && styles.pressed,
+            (busy || loading) && styles.disabled,
+          ]}
+        >
+          <LinearGradient
+            colors={online ? ['#fb8c6b', '#e76f51', '#c2410c'] : ['#2dd4bf', '#1f8a70', '#0f766e']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.toggleBtn}
+          >
+            <Ionicons name={online ? 'power-outline' : 'flash-outline'} size={17} color="#ffffff" />
+            <Text style={styles.toggleText}>
+              {busy ? 'Updating…' : online ? 'Go Offline' : 'Go Online'}
+            </Text>
+          </LinearGradient>
+        </Pressable>
+      </View>
       <RealtimeDebugLine
         label="requests"
         status={realtimeStatus}
@@ -480,20 +557,38 @@ export default function Dashboard() {
         lastEventType={lastEventType}
       />
       <DriverScoreBadge driverId={user.id} />
-      <Text style={{ fontSize: 20, fontWeight: '700' }}>Incoming ride requests</Text>
-      {loading ? <ActivityIndicator /> : rides.length === 0 ? <Text style={{ color: '#64748b' }}>No pending requests right now.</Text> : rides.map(ride => {
-        return <View key={ride.id} style={{ backgroundColor: 'white', padding: 14, borderRadius: 12, gap: 7 }}>
-          <Text style={{ fontWeight: '700' }}>
-            Pickup: {placeText(ride.pickup_city, ride.pickup_address) || 'Not provided'}
-          </Text>
-          <Text style={{ fontWeight: '600' }}>
-            Drop: {placeText(ride.drop_city, ride.drop_address) || 'Not provided'}
-          </Text>
-          <Text style={{ color: '#475569' }}>
-            {ride.distance_km !== null && ride.distance_km !== undefined ? `${Number(ride.distance_km).toFixed(1)} km · ` : ''}
-            Fare: Negotiable in chat
-          </Text>
-          <Pressable onPress={() => setIncoming(ride)} style={{ backgroundColor: '#1f8a70', padding: 11, borderRadius: 8 }}><Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>View request</Text></Pressable>
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionTitle}>Incoming ride requests</Text>
+        <View style={styles.countChip}>
+          <Text style={styles.countChipText}>{rides.length}</Text>
+        </View>
+      </View>
+      {loading ? <ActivityIndicator color="#1f8a70" /> : rides.length === 0 ? <Text style={styles.emptyText}>No pending requests right now.</Text> : rides.map(ride => {
+        return <View key={ride.id} style={styles.requestCard}>
+          <View style={styles.requestTopRow}>
+            <View style={styles.routeDotPickup} />
+            <Text style={styles.requestPlace}>
+              Pickup: {placeText(ride.pickup_city, ride.pickup_address) || 'Not provided'}
+            </Text>
+          </View>
+          <View style={styles.requestTopRow}>
+            <View style={styles.routeDotDrop} />
+            <Text style={styles.requestPlaceMuted}>
+              Drop: {placeText(ride.drop_city, ride.drop_address) || 'Not provided'}
+            </Text>
+          </View>
+          <View style={styles.requestMetaRow}>
+            <View style={styles.metaChip}>
+              <Ionicons name="chatbubble-ellipses-outline" size={12} color="#0f766e" />
+              <Text style={styles.metaChipText}>
+                {ride.distance_km !== null && ride.distance_km !== undefined ? `${Number(ride.distance_km).toFixed(1)} km · ` : ''}
+                Fare: Negotiable in chat
+              </Text>
+            </View>
+          </View>
+          <Pressable onPress={() => setIncoming(ride)} accessibilityRole="button" accessibilityLabel="View request" style={styles.viewRequestBtn}>
+            <Text style={styles.viewRequestText}>View request</Text>
+          </Pressable>
         </View>;
       })}
     </ScrollView>
@@ -505,21 +600,34 @@ export default function Dashboard() {
         accessibilityLabel={`${bubbleTitle}. ${bubbleSubtitle}`}
         style={[styles.bubble, { bottom: Math.max(insets.bottom, 10) + 12 }]}
       >
-        <View
-          style={[
-            styles.bubbleDot,
-            { backgroundColor: activeRide ? '#f59e0b' : rides.length > 0 ? '#1f8a70' : '#94a3b8' },
-          ]}
-        />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={styles.bubbleTitle}>
-            {bubbleTitle}
-          </Text>
-          <Text numberOfLines={1} style={styles.bubbleSubtitle}>
-            {bubbleSubtitle}
-          </Text>
-        </View>
-        <Ionicons name="chevron-up" size={18} color="#ffffff" />
+        <LinearGradient
+          pointerEvents="none"
+          colors={['#0b1324', '#0f2b2a', '#0f172a']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.bubbleGradient}
+        >
+          <View
+            style={[
+              styles.bubbleDot,
+              {
+                backgroundColor: activeRide ? '#f59e0b' : rides.length > 0 ? '#2dd4bf' : '#94a3b8',
+                shadowColor: activeRide ? '#f59e0b' : '#2dd4bf',
+              },
+            ]}
+          />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={styles.bubbleTitle}>
+              {bubbleTitle}
+            </Text>
+            <Text numberOfLines={1} style={styles.bubbleSubtitle}>
+              {bubbleSubtitle}
+            </Text>
+          </View>
+          <View style={styles.bubbleChevron}>
+            <Ionicons name="chevron-up" size={17} color="#5eead4" />
+          </View>
+        </LinearGradient>
       </Pressable>
     ) : null}
 
@@ -561,36 +669,295 @@ export default function Dashboard() {
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: '#f1f7f5',
+  },
+  content: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 130,
+    gap: 14,
+  },
+  heroRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  heroKicker: {
+    color: '#99f6e4',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  heroTitle: {
+    color: '#ffffff',
+    fontSize: 24,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+    marginTop: 2,
+  },
+  heroLinks: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  heroLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(94, 234, 212, 0.42)',
+    borderRadius: 14,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+  },
+  heroLinkText: {
+    color: '#f0fdfa',
+    fontWeight: '800',
+    fontSize: 11.5,
+  },
+  statusCard: {
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(31, 138, 112, 0.14)',
+    padding: 15,
+    gap: 8,
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
+  },
+  statusHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  statusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderWidth: 1,
+  },
+  statusChipOnline: {
+    backgroundColor: '#ccfbf1',
+    borderColor: 'rgba(45, 212, 191, 0.6)',
+  },
+  statusChipOffline: {
+    backgroundColor: '#f1f5f9',
+    borderColor: '#cbd5e1',
+  },
+  statusChipDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  statusChipText: {
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  statusTitle: {
+    color: '#0f172a',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  statusSubtitle: {
+    color: '#64748b',
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  toggleWrap: {
+    marginTop: 4,
+    borderRadius: 16,
+    overflow: 'hidden',
+    shadowColor: '#1f8a70',
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 5,
+  },
+  toggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 15,
+    paddingHorizontal: 16,
+  },
+  toggleText: {
+    color: '#ffffff',
+    textAlign: 'center',
+    fontWeight: '800',
+    fontSize: 15,
+  },
+  pressed: {
+    transform: [{ scale: 0.985 }],
+    opacity: 0.92,
+  },
+  disabled: {
+    opacity: 0.7,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sectionTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  countChip: {
+    minWidth: 24,
+    height: 24,
+    borderRadius: 12,
+    paddingHorizontal: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ccfbf1',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(31, 138, 112, 0.35)',
+  },
+  countChipText: {
+    color: '#0f766e',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  emptyText: {
+    color: '#64748b',
+    fontSize: 13.5,
+  },
+  requestCard: {
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    padding: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(31, 138, 112, 0.13)',
+    gap: 8,
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.07,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+  },
+  requestTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  routeDotPickup: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    marginTop: 4,
+    backgroundColor: '#1f8a70',
+  },
+  routeDotDrop: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    marginTop: 4,
+    backgroundColor: '#264653',
+  },
+  requestPlace: {
+    flex: 1,
+    fontWeight: '700',
+    color: '#0f172a',
+    fontSize: 13.5,
+    lineHeight: 18,
+  },
+  requestPlaceMuted: {
+    flex: 1,
+    fontWeight: '600',
+    color: '#334155',
+    fontSize: 13.5,
+    lineHeight: 18,
+  },
+  requestMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  metaChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#f0fdfa',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(31, 138, 112, 0.22)',
+  },
+  metaChipText: {
+    color: '#334155',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  viewRequestBtn: {
+    backgroundColor: '#1f8a70',
+    paddingVertical: 11,
+    borderRadius: 13,
+  },
+  viewRequestText: {
+    color: '#ffffff',
+    textAlign: 'center',
+    fontWeight: '800',
+    fontSize: 13.5,
+  },
   bubble: {
     position: 'absolute',
     left: 14,
     right: 14,
+    borderRadius: 26,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(94, 234, 212, 0.42)',
+    backgroundColor: '#0f172a',
+    elevation: 12,
+    shadowColor: '#0f766e',
+    shadowOpacity: 0.5,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  bubbleGradient: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#0f172a',
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    elevation: 10,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.28,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
+    gap: 11,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
   },
   bubbleDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    shadowOpacity: 0.9,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 0 },
   },
   bubbleTitle: {
     color: '#ffffff',
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '800',
   },
   bubbleSubtitle: {
-    color: '#cbd5e1',
+    color: '#bfe8df',
     fontSize: 11.5,
     marginTop: 1,
+  },
+  bubbleChevron: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(94, 234, 212, 0.14)',
   },
 });

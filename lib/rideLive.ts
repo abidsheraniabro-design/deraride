@@ -44,6 +44,7 @@ type Manager = {
   lastDbWrite: number;
   dbDisabled: boolean;
   fallbackTimer: ReturnType<typeof setInterval> | null;
+  heartbeatTimer: ReturnType<typeof setInterval> | null;
 };
 
 const EMPTY: RideLiveState = {
@@ -80,17 +81,29 @@ function coordsFromRow(row: { lat?: number | null; lng?: number | null } | null 
 }
 
 function loadDriverLiveRow(manager: Manager) {
-  if (manager.role !== 'customer' || !manager.driverId || manager.liveLoaded) return;
-  manager.liveLoaded = true;
+  if (manager.role !== 'customer' || !manager.driverId) return;
+  const driverId = manager.driverId;
   void supabase
     .from('drivers_live')
     .select('lat,lng,updated_at')
-    .eq('driver_id', manager.driverId)
+    .eq('driver_id', driverId)
     .maybeSingle()
-    .then(({ data }) => {
-      if (manager.closed || manager.state.driver) return;
+    .then(({ data, error }) => {
+      if (manager.closed || manager.driverId !== driverId) return;
+      if (error) {
+        console.log('[ride-live] drivers_live fetch failed', error.message);
+        return;
+      }
       const coords = coordsFromRow(data as { lat?: number; lng?: number } | null);
-      if (coords) patch(manager, { driver: coords });
+      if (!coords) return;
+      const current = manager.state.driver;
+      if (
+        !current ||
+        Math.abs(current.latitude - coords.latitude) > 0.00005 ||
+        Math.abs(current.longitude - coords.longitude) > 0.00005
+      ) {
+        patch(manager, { driver: coords });
+      }
     });
 }
 
@@ -214,7 +227,33 @@ function startSharing(manager: Manager) {
 async function connectManager(manager: Manager) {
   const label = `ride-live:${manager.role}:${manager.rideId}`;
   patch(manager, { status: 'AUTHENTICATING' });
+  // Fetch the latest driver row immediately on mount even before the Realtime
+  // channel authenticates, and keep the 5s polling fallback running.
+  loadDriverLiveRow(manager);
+  manager.liveLoaded = true;
   startLocationFallback(manager);
+
+  if (manager.role === 'driver') {
+    // Guarantee a drivers_live upsert + broadcast every 5 seconds while the
+    // driver is on an active ride, even if the GPS provider is quiet.
+    manager.heartbeatTimer = setInterval(() => {
+      if (manager.closed) return;
+      const coords = manager.state.driver;
+      if (!coords) return;
+      void setDriverLive(manager.userId, coords, true)
+        .then(() => {
+          if (manager.closed || !manager.subscribed || !manager.channel) return;
+          return manager.channel.send({
+            type: 'broadcast',
+            event: 'location',
+            payload: { ...coords, ts: Date.now() },
+          });
+        })
+        .catch(error => {
+          if (!manager.closed) patch(manager, { error: `Driver location: ${errorText(error)}` });
+        });
+    }, FALLBACK_POLL_MS);
+  }
 
   const authed = await ensureRealtimeAuth(label);
   if (manager.closed) return;
@@ -312,6 +351,7 @@ function createManager(
     lastDbWrite: 0,
     dbDisabled: false,
     fallbackTimer: null,
+    heartbeatTimer: null,
   };
 
   void connectManager(manager);
@@ -337,7 +377,6 @@ export function acquireRideLive(
     managers.set(key, manager);
   } else if (manager.driverId !== driverId) {
     manager.driverId = driverId;
-    manager.liveLoaded = false;
     loadDriverLiveRow(manager);
   }
   manager.listeners.add(listener);
@@ -353,6 +392,10 @@ export function acquireRideLive(
     if (manager.fallbackTimer) {
       clearInterval(manager.fallbackTimer);
       manager.fallbackTimer = null;
+    }
+    if (manager.heartbeatTimer) {
+      clearInterval(manager.heartbeatTimer);
+      manager.heartbeatTimer = null;
     }
     if (manager.channel) {
       void supabase.removeChannel(manager.channel);

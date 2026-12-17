@@ -258,7 +258,7 @@ export default function DriverRide() {
   async function releaseActiveRide() {
     if (!user || !ride || cancelling) return;
     setCancelling(true);
-    const { error } = await releaseRide(ride.id, user.id);
+    const { error } = await releaseRide(ride.id);
     setCancelling(false);
     if (error) {
       Alert.alert('Could not release ride', error);
@@ -332,10 +332,18 @@ export default function DriverRide() {
     );
   }
 
-  const mapCenter = live.driver ?? pickup ?? undefined;
+  const mapCenter = live.driver ?? pickup ?? drop ?? live.customer ?? undefined;
   const statusText = STATUS_LABEL[ride.status] || ride.status.replace('_', ' ');
   const customerDistance =
     live.driver && live.customer ? haversineKm(live.driver, live.customer) : null;
+  const mapFitToken = [
+    id,
+    ride.driver_id ?? 'unassigned',
+    live.driver ? 'driver-live' : 'waiting-driver',
+    live.customer ? 'customer-live' : 'waiting-customer',
+    pickup ? `${pickup.latitude.toFixed(4)},${pickup.longitude.toFixed(4)}` : '',
+    drop ? `${drop.latitude.toFixed(4)},${drop.longitude.toFixed(4)}` : '',
+  ].join(':');
 
   return (
     <View style={styles.screen}>
@@ -373,8 +381,9 @@ export default function DriverRide() {
             driver={live.driver ?? undefined}
             customer={live.customer ?? undefined}
             route={route.length > 1 ? route : undefined}
-            fit={false}
-            recenter
+            fit
+            fitToken={mapFitToken}
+            recenter={false}
           />
         ) : null}
       </View>

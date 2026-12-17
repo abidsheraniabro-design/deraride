@@ -221,11 +221,14 @@ export default function CustomerRide() {
       Alert.alert('Could not cancel ride', error);
       return;
     }
+    // Clear the local active ride immediately, then return Home where the
+    // floating active-ride card re-checks the cancelled ride and frees booking.
     setRide(previous =>
       previous
         ? { ...previous, status: 'cancelled', cancelled_at: new Date().toISOString() }
         : previous,
     );
+    router.replace('/(customer)/home');
   }
 
   function confirmCancel() {
@@ -257,9 +260,16 @@ export default function CustomerRide() {
   }
 
   const statusText = STATUS_LABEL[ride.status] || ride.status.replace('_', ' ');
-  const mapCenter = live.driver ?? pickup ?? undefined;
+  const mapCenter = live.driver ?? pickup ?? drop ?? undefined;
   const distanceToPickup =
     live.driver && pickup ? haversineKm(live.driver, pickup) : null;
+  const mapFitToken = [
+    id,
+    ride.driver_id ?? 'unassigned',
+    live.driver ? 'driver-live' : 'waiting-driver',
+    pickup ? `${pickup.latitude.toFixed(4)},${pickup.longitude.toFixed(4)}` : '',
+    drop ? `${drop.latitude.toFixed(4)},${drop.longitude.toFixed(4)}` : '',
+  ].join(':');
 
   return (
     <View style={styles.screen}>
@@ -296,8 +306,9 @@ export default function CustomerRide() {
             drop={drop ?? undefined}
             driver={live.driver ?? undefined}
             route={route.length > 1 ? route : undefined}
-            fit={false}
-            recenter
+            fit
+            fitToken={mapFitToken}
+            recenter={false}
           />
         ) : null}
         {ride.status === 'pending' && (

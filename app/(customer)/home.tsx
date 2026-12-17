@@ -14,9 +14,11 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CustomerActiveRideCard } from '@/components/CustomerActiveRideCard';
 import { MapView } from '@/components/MapView';
+import { ScenicHero } from '@/components/ScenicBackdrop';
 import {
   EMPTY_PLACE,
   LocationPicker,
@@ -312,6 +314,43 @@ export default function Home() {
       keyboardVerticalOffset={0}
     >
       <View style={styles.root}>
+        <ScenicHero
+          style={{
+            paddingTop: insets.top + 10,
+            paddingBottom: 14,
+            paddingHorizontal: 16,
+          }}
+        >
+          <View style={styles.heroRow}>
+            <View style={styles.heroTitleWrap}>
+              <Text style={styles.heroKicker}>DERA RIDE · CUSTOMER</Text>
+              <Text style={styles.heroTitle}>Book a ride</Text>
+            </View>
+            <View style={styles.topLinks}>
+              <Pressable
+                onPress={() => router.push('/(customer)/history')}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Ride history"
+                style={styles.heroLinkBtn}
+              >
+                <Ionicons name="time-outline" size={14} color="#ccfbf1" />
+                <Text style={styles.heroLinkText}>History</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.push('/(customer)/profile')}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Profile"
+                style={styles.heroLinkBtn}
+              >
+                <Ionicons name="person-outline" size={14} color="#ccfbf1" />
+                <Text style={styles.heroLinkText}>Profile</Text>
+              </Pressable>
+            </View>
+          </View>
+        </ScenicHero>
+
         <View style={styles.mapBox}>
           <MapView
             center={mapCenter}
@@ -345,18 +384,6 @@ export default function Home() {
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           onScrollBeginDrag={Keyboard.dismiss}
         >
-          <View style={styles.topRow}>
-            <Text style={styles.title}>Book a ride</Text>
-            <View style={styles.topLinks}>
-              <Pressable onPress={() => router.push('/(customer)/history')} hitSlop={6}>
-                <Text style={styles.link}>History</Text>
-              </Pressable>
-              <Pressable onPress={() => router.push('/(customer)/profile')} hitSlop={6}>
-                <Text style={styles.link}>Profile</Text>
-              </Pressable>
-            </View>
-          </View>
-
           {!profileComplete && (
             <View style={styles.profileBanner}>
               <Ionicons name="person-circle-outline" size={18} color="#b45309" />
@@ -453,13 +480,21 @@ export default function Home() {
               (booking || cooldown > 0) && styles.bookBtnDisabled,
             ]}
           >
-            <Text style={styles.bookBtnText}>
-              {booking
-                ? 'Booking…'
-                : cooldown > 0
-                  ? `Please wait ${cooldown}s`
-                  : 'Book Ride · Fare negotiable'}
-            </Text>
+            <LinearGradient
+              colors={['#2dd4bf', '#1f8a70', '#0f766e']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.bookBtnInner}
+            >
+              <Ionicons name="car-sport" size={17} color="#ffffff" />
+              <Text style={styles.bookBtnText}>
+                {booking
+                  ? 'Booking…'
+                  : cooldown > 0
+                    ? `Please wait ${cooldown}s`
+                    : 'Book Ride · Fare negotiable'}
+              </Text>
+            </LinearGradient>
           </Pressable>
         </ScrollView>
       </View>
@@ -473,11 +508,57 @@ const styles = StyleSheet.create({
   },
   root: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#f1f7f5',
+  },
+  heroRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
+  },
+  heroTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  heroKicker: {
+    color: '#99f6e4',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  heroTitle: {
+    color: '#ffffff',
+    fontSize: 26,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+    marginTop: 2,
+  },
+  heroLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(94, 234, 212, 0.42)',
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  heroLinkText: {
+    color: '#f0fdfa',
+    fontWeight: '800',
+    fontSize: 12,
   },
   mapBox: {
-    height: '34%',
-    minHeight: 180,
+    height: '29%',
+    minHeight: 165,
+    marginHorizontal: 12,
+    marginTop: 10,
+    borderRadius: 22,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(31, 138, 112, 0.2)',
+    backgroundColor: '#e8eef3',
   },
   mapHint: {
     position: 'absolute',
@@ -500,23 +581,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   panel: {
-    padding: 14,
+    paddingHorizontal: 14,
+    paddingTop: 14,
     gap: 12,
     paddingBottom: 28,
   },
-  topRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
   topLinks: {
     flexDirection: 'row',
-    gap: 14,
+    gap: 8,
   },
   link: {
     color: '#1f8a70',
@@ -567,12 +639,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   summary: {
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-    padding: 10,
-    gap: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.88)',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(31, 138, 112, 0.14)',
+    padding: 13,
+    gap: 5,
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
   summaryLine: {
     color: '#334155',
@@ -594,9 +671,22 @@ const styles = StyleSheet.create({
     marginTop: -6,
   },
   bookBtn: {
+    borderRadius: 18,
+    overflow: 'hidden',
     backgroundColor: '#1f8a70',
-    padding: 15,
-    borderRadius: 10,
+    shadowColor: '#1f8a70',
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 5,
+  },
+  bookBtnInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
   },
   bookBtnDisabled: {
     opacity: 0.55,
@@ -604,7 +694,7 @@ const styles = StyleSheet.create({
   bookBtnText: {
     textAlign: 'center',
     color: '#ffffff',
-    fontWeight: '700',
+    fontWeight: '800',
     fontSize: 15,
   },
 });

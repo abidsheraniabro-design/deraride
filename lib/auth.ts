@@ -1,16 +1,20 @@
 import * as WebBrowser from 'expo-web-browser';
-import { makeRedirectUri } from 'expo-auth-session';
 import { Linking, Platform } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, supabaseConfigError } from './supabase';
 
 WebBrowser.maybeCompleteAuthSession();
 
-const appScheme = process.env.EXPO_PUBLIC_APP_SCHEME || 'deraride';
-// Supabase must allow this exact URL under Authentication → URL Configuration.
-// Override with EXPO_PUBLIC_AUTH_REDIRECT (for example deraride://auth-callback)
-// after adding that URL to Supabase.
-const redirectTo = process.env.EXPO_PUBLIC_AUTH_REDIRECT || makeRedirectUri({ scheme: appScheme });
+// The one exact OAuth redirect used both for Supabase and the browser session.
+// Add `deraride://auth-callback` under Supabase → Authentication → URL Configuration.
+export const AUTH_REDIRECT = 'deraride://auth-callback';
+const redirectTo = AUTH_REDIRECT;
+
+// Deep links can be delivered twice (initial URL + Linking event + the
+// auth-callback route / StrictMode). Deduplicate exchanges by callback URL so
+// the code/tokens are exchanged and stored exactly once.
+const callbackExchanges = new Map<string, Promise<Session>>();
+let initialUrlChecked = false;
 
 const CALLBACK_TIMEOUT_MS = 120_000;
 // On Android Expo returns "dismiss" as soon as the app is back in the foreground.
@@ -61,12 +65,10 @@ function parseCallback(rawUrl: string): Callback {
   throw new Error(`Google sign-in returned no session. Callback: ${rawUrl.slice(0, 160)}`);
 }
 
-function schemeOf(url: string) {
-  return `${url.split('://')[0]}://`;
-}
-
 function isAuthCallback(url: string) {
-  if (!url.startsWith(schemeOf(redirectTo))) return false;
+  if (url !== redirectTo && !url.startsWith(`${redirectTo}?`) && !url.startsWith(`${redirectTo}/`) && !url.startsWith(`${redirectTo}#`)) {
+    return false;
+  }
   return url.includes('code=') || url.includes('access_token=') || url.includes('error');
 }
 
@@ -89,7 +91,7 @@ function waitForCallback(startUrl: string, progress: AuthProgress): Promise<stri
       if (settled) return;
       settled = true;
       cleanup();
-      console.log('[auth] callback received', url.split('?')[0]);
+      console.log('[auth] callback URL received:', url);
       resolve(url);
     };
     const fail = (message: string) => {
@@ -112,11 +114,16 @@ function waitForCallback(startUrl: string, progress: AuthProgress): Promise<stri
 
     void (async () => {
       try {
-        const initial = await Linking.getInitialURL();
-        if (initial) console.log('[auth] initial url', initial.split('?')[0]);
-        if (initial && isAuthCallback(initial)) {
-          succeed(initial);
-          return;
+        // Only inspect the launch URL once per process; on a retry a stale
+        // initial URL must not be mistaken for the fresh Google callback.
+        if (!initialUrlChecked) {
+          initialUrlChecked = true;
+          const initial = await Linking.getInitialURL();
+          if (initial) console.log('[auth] initial url', initial);
+          if (initial && isAuthCallback(initial)) {
+            succeed(initial);
+            return;
+          }
         }
       } catch (error) {
         console.warn('[auth] getInitialURL failed', describeError(error));
@@ -124,8 +131,8 @@ function waitForCallback(startUrl: string, progress: AuthProgress): Promise<stri
 
       try {
         progress(Platform.OS === 'android' ? 'Opening browser…' : 'Opening Google…');
-        const result = await WebBrowser.openAuthSessionAsync(startUrl, redirectTo);
-        console.log('[auth] browser result', result.type, result.type === 'success' ? result.url.split('?')[0] : '');
+        const result = await WebBrowser.openAuthSessionAsync(startUrl, 'deraride://auth-callback');
+        console.log('[auth] browser result', result.type, result.type === 'success' && result.url ? result.url : '');
         if (result.type === 'success' && result.url) {
           succeed(result.url);
           return;
@@ -162,6 +169,59 @@ export function signInWithGoogle(progress: AuthProgress = () => {}): Promise<Ses
   return pending;
 }
 
+/**
+ * Exchanges a `deraride://auth-callback` URL for a session (or stores tokens
+ * from the URL fragment) exactly once per URL, no matter how many listeners or
+ * screens deliver it. Logs the callback URL and surfaces the exact Supabase
+ * error message.
+ */
+export function completeAuthCallbackUrl(rawUrl: string): Promise<Session> {
+  const existing = callbackExchanges.get(rawUrl);
+  if (existing) {
+    console.log('[auth] duplicate callback delivery — reusing the in-flight exchange');
+    return existing;
+  }
+  const exchange = (async (): Promise<Session> => {
+    console.log('[auth] processing callback URL:', rawUrl);
+    if (!isAuthCallback(rawUrl)) {
+      throw new Error(`Unexpected auth callback URL: ${rawUrl}`);
+    }
+    const callback = parseCallback(rawUrl);
+    const { data: exchanged, error: exchangeError } =
+      callback.kind === 'code'
+        ? await withTimeout(
+            supabase.auth.exchangeCodeForSession(callback.code),
+            20_000,
+            'Timed out while exchanging the Google code for a session.',
+          )
+        : await withTimeout(
+            supabase.auth.setSession({
+              access_token: callback.access_token,
+              refresh_token: callback.refresh_token,
+            }),
+            20_000,
+            'Timed out while storing the Google session.',
+          );
+    if (exchangeError) {
+      console.warn('[auth] exchange failed:', describeError(exchangeError));
+      throw new Error(
+        `${callback.kind === 'code' ? 'exchangeCodeForSession' : 'setSession'} failed: ${describeError(exchangeError)}`,
+      );
+    }
+    const session =
+      exchanged.session || (await supabase.auth.getSession()).data.session;
+    if (!session) {
+      throw new Error(
+        `${callback.kind === 'code' ? 'exchangeCodeForSession' : 'setSession'} returned no session. ` +
+          'Check that Google OAuth is enabled in Supabase and deraride://auth-callback is allow-listed.',
+      );
+    }
+    return session;
+  })();
+  callbackExchanges.set(rawUrl, exchange);
+  return exchange;
+}
+
 async function runSignIn(progress: AuthProgress): Promise<Session> {
   if (supabaseConfigError) throw new Error(supabaseConfigError);
 
@@ -189,14 +249,7 @@ async function runSignIn(progress: AuthProgress): Promise<Session> {
   const callbackUrl = await waitForCallback(data.url, progress);
 
   progress('Finishing sign-in…');
-  const callback = parseCallback(callbackUrl);
-  const { data: exchanged, error: exchangeError } = callback.kind === 'code'
-    ? await withTimeout(supabase.auth.exchangeCodeForSession(callback.code), 20_000, 'Timed out while exchanging the Google code for a session.')
-    : await withTimeout(supabase.auth.setSession({ access_token: callback.access_token, refresh_token: callback.refresh_token }), 20_000, 'Timed out while storing the Google session.');
-  if (exchangeError) throw new Error(`Supabase session exchange failed: ${describeError(exchangeError)}`);
-
-  const session = exchanged.session || (await supabase.auth.getSession()).data.session;
-  if (!session) throw new Error('Google sign-in did not create a Supabase session.');
+  const session = await completeAuthCallbackUrl(callbackUrl);
   progress('Signed in. Loading your profile…');
   return session;
 }

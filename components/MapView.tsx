@@ -15,6 +15,7 @@ const MAP_HTML = `<!DOCTYPE html>
 <style>
   html, body, #map { height: 100%; margin: 0; padding: 0; background: #e8eef3; }
   .pin { width: 20px; height: 20px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.45); }
+  .pin-driver { width: 24px; height: 24px; border: 3px solid #ffffff; box-shadow: 0 0 0 3px rgba(231,111,81,0.35), 0 2px 6px rgba(0,0,0,0.45); }
   #fallback { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; padding: 20px; text-align: center; font: 14px system-ui, sans-serif; color: #334155; background: #e8eef3; }
   .leaflet-control-attribution { font-size: 10px; }
 </style>
@@ -34,18 +35,20 @@ const MAP_HTML = `<!DOCTYPE html>
     return;
   }
 
-  var map = L.map('map', { zoomControl: true, attributionControl: true }).setView([20, 0], 2);
+  // Start around Dera Murad Jamali, Balochistan instead of the world view.
+  // The first real payload immediately fits/centres on the ride points.
+  var map = L.map('map', { zoomControl: true, attributionControl: true }).setView([28.5466, 68.2231], 11);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; OpenStreetMap contributors'
   }).addTo(map);
 
-  function pin(color) {
+  function pin(color, driver) {
     return L.divIcon({
       className: '',
-      html: '<div class="pin" style="background:' + color + '"></div>',
-      iconSize: [20, 20],
-      iconAnchor: [10, 20]
+      html: '<div class="pin' + (driver ? ' pin-driver' : '') + '" style="background:' + color + '"></div>',
+      iconSize: driver ? [24, 24] : [20, 20],
+      iconAnchor: driver ? [12, 24] : [10, 20]
     });
   }
 
@@ -54,24 +57,39 @@ const MAP_HTML = `<!DOCTYPE html>
   var driverMarker = null;
   var customerMarker = null;
   var routeLine = null;
+  var lastFitToken = null;
 
   map.on('click', function (event) {
     post({ type: 'tap', latitude: event.latlng.lat, longitude: event.latlng.lng });
   });
+
+  function toPoint(c) {
+    if (!c || typeof c.latitude !== 'number' || typeof c.longitude !== 'number') return null;
+    if (!isFinite(c.latitude) || !isFinite(c.longitude)) return null;
+    return [c.latitude, c.longitude];
+  }
 
   window.__update = function (state) {
     try {
       state = state || {};
       var center = state.center;
       var pickupPoint = state.pickup || center;
-      if (pickupPoint) {
-        var pickupAt = [pickupPoint.latitude, pickupPoint.longitude];
+      var pickupAt = toPoint(pickupPoint);
+      var dropAt = toPoint(state.drop);
+      var driverAt = toPoint(state.driver);
+      var customerAt = toPoint(state.customer);
+      var points = [];
+      if (pickupAt) points.push(pickupAt);
+      if (dropAt) points.push(dropAt);
+      if (driverAt) points.push(driverAt);
+      if (customerAt) points.push(customerAt);
+
+      if (pickupAt) {
         if (!pickupMarker) pickupMarker = L.marker(pickupAt, { icon: pin('#1f8a70'), title: 'Pickup' }).addTo(map);
         else pickupMarker.setLatLng(pickupAt);
       }
 
-      if (state.drop) {
-        var dropAt = [state.drop.latitude, state.drop.longitude];
+      if (dropAt) {
         if (!dropMarker) dropMarker = L.marker(dropAt, { icon: pin('#264653'), title: 'Drop-off' }).addTo(map);
         else dropMarker.setLatLng(dropAt);
       } else if (dropMarker) {
@@ -79,17 +97,15 @@ const MAP_HTML = `<!DOCTYPE html>
         dropMarker = null;
       }
 
-      if (state.driver) {
-        var driverAt = [state.driver.latitude, state.driver.longitude];
-        if (!driverMarker) driverMarker = L.marker(driverAt, { icon: pin('#e76f51'), title: 'Driver' }).addTo(map);
+      if (driverAt) {
+        if (!driverMarker) driverMarker = L.marker(driverAt, { icon: pin('#e76f51', true), title: 'Driver', zIndexOffset: 500 }).addTo(map);
         else driverMarker.setLatLng(driverAt);
       } else if (driverMarker) {
         map.removeLayer(driverMarker);
         driverMarker = null;
       }
 
-      if (state.customer) {
-        var customerAt = [state.customer.latitude, state.customer.longitude];
+      if (customerAt) {
         if (!customerMarker) customerMarker = L.marker(customerAt, { icon: pin('#2563eb'), title: 'Customer' }).addTo(map);
         else customerMarker.setLatLng(customerAt);
       } else if (customerMarker) {
@@ -106,19 +122,23 @@ const MAP_HTML = `<!DOCTYPE html>
         routeLine = null;
       }
 
-      if (center) {
-        var anchor = pickupPoint || center;
-        if (state.fit && state.drop) {
-          var bounds = L.latLngBounds([
-            [anchor.latitude, anchor.longitude],
-            [state.drop.latitude, state.drop.longitude]
-          ]);
-          map.fitBounds(bounds.pad(0.3));
-        } else if (state.fit) {
-          map.setView([anchor.latitude, anchor.longitude], 16);
-        } else if (state.recenter) {
-          map.setView([center.latitude, center.longitude], Math.max(map.getZoom(), 15));
+      var fitToken = state.fitToken === undefined || state.fitToken === null
+        ? JSON.stringify({ pickup: pickupAt, drop: dropAt, driver: driverAt, customer: customerAt })
+        : String(state.fitToken);
+      var shouldFit = Boolean(state.fit) && fitToken !== lastFitToken && points.length > 0;
+      if (shouldFit) {
+        lastFitToken = fitToken;
+        if (points.length === 1) {
+          map.setView(points[0], 15, { animate: false });
+        } else {
+          map.fitBounds(L.latLngBounds(points).pad(0.24), { maxZoom: 16, animate: false });
         }
+      } else if (center && state.recenter) {
+        var anchor = toPoint(center) || pickupAt;
+        if (anchor) map.setView(anchor, Math.max(map.getZoom(), 15), { animate: true });
+      } else if (!lastFitToken && points.length > 0) {
+        // Even without an explicit fit, never leave the map at the world view.
+        map.fitBounds(L.latLngBounds(points).pad(0.24), { maxZoom: 16, animate: false });
       }
       map.invalidateSize();
       post({ type: 'updated' });
@@ -141,14 +161,27 @@ type Props = {
   customer?: Coordinates;
   drop?: Coordinates;
   route?: Coordinates[];
-  /** Fit pickup + drop into view. Defaults to true when a drop point is present. */
+  /** Fit all supplied points into view. Defaults to true when a drop point is present. */
   fit?: boolean;
+  /** Change this token to trigger another fit (e.g. first driver location). */
+  fitToken?: string;
   /** Keep the viewport centred on `center` as it changes. Defaults to true when there is no drop. */
   recenter?: boolean;
   onPress?: (location: Coordinates) => void;
 };
 
-export function MapView({ center, pickup, driver, customer, drop, route, fit, recenter, onPress }: Props) {
+export function MapView({
+  center,
+  pickup,
+  driver,
+  customer,
+  drop,
+  route,
+  fit,
+  fitToken,
+  recenter,
+  onPress,
+}: Props) {
   const webRef = useRef<WebView>(null);
   const readyRef = useRef(false);
   const lastPayloadRef = useRef('');
@@ -161,6 +194,7 @@ export function MapView({ center, pickup, driver, customer, drop, route, fit, re
     drop: drop || null,
     route: route && route.length > 1 ? route : null,
     fit: fit ?? Boolean(drop),
+    fitToken: fitToken ?? null,
     recenter: recenter ?? !drop,
   });
 
@@ -177,15 +211,24 @@ export function MapView({ center, pickup, driver, customer, drop, route, fit, re
 
   const handleMessage = useCallback((event: WebViewMessageEvent) => {
     try {
-      const data = JSON.parse(event.nativeEvent.data) as { type?: string; latitude?: number; longitude?: number };
-      if (data.type === 'ready' || data.type === 'updated') readyRef.current = true;
+      const data = JSON.parse(event.nativeEvent.data) as {
+        type?: string;
+        latitude?: number;
+        longitude?: number;
+      };
+      if (data.type === 'ready') {
+        readyRef.current = true;
+        send();
+      } else if (data.type === 'updated') {
+        readyRef.current = true;
+      }
       if (data.type === 'tap' && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
         onPress?.({ latitude: data.latitude, longitude: data.longitude });
       }
     } catch {
       // Ignore malformed messages from the page.
     }
-  }, [onPress]);
+  }, [onPress, send]);
 
   return (
     <View style={{ flex: 1, backgroundColor: '#e8eef3' }}>
@@ -198,7 +241,10 @@ export function MapView({ center, pickup, driver, customer, drop, route, fit, re
         setSupportMultipleWindows={false}
         mixedContentMode="always"
         style={{ flex: 1, backgroundColor: '#e8eef3' }}
-        onLoadEnd={() => { readyRef.current = true; send(); }}
+        onLoadEnd={() => {
+          readyRef.current = true;
+          send();
+        }}
         onMessage={handleMessage}
         onShouldStartLoadWithRequest={request => (
           request.url.startsWith('about:') ||

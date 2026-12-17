@@ -1,4 +1,5 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 
 export function formatTime(iso?: string) {
   if (!iso) return '';
@@ -19,42 +20,82 @@ export function ChatBubble({
   createdAt?: string;
 }) {
   const time = formatTime(createdAt);
+  if (mine) {
+    return (
+      <LinearGradient
+        colors={['#22b79b', '#1f8a70', '#0f766e']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[styles.bubble, styles.mine]}
+      >
+        <Text style={[styles.text, styles.mineText]}>{text}</Text>
+        {Boolean(time) && (
+          <Text style={[styles.time, styles.mineTime]}>{time}</Text>
+        )}
+      </LinearGradient>
+    );
+  }
   return (
-    <View
-      style={{
-        alignSelf: mine ? 'flex-end' : 'flex-start',
-        maxWidth: '80%',
-        marginVertical: 3,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 16,
-        borderTopRightRadius: mine ? 4 : 16,
-        borderTopLeftRadius: mine ? 16 : 4,
-        backgroundColor: mine ? '#1f8a70' : '#ffffff',
-        borderWidth: mine ? 0 : StyleSheet.hairlineWidth,
-        borderColor: '#e2e8f0',
-        shadowColor: '#0f172a',
-        shadowOpacity: 0.05,
-        shadowRadius: 2,
-        shadowOffset: { width: 0, height: 1 },
-        elevation: 1,
-      }}
-    >
-      <Text style={{ color: mine ? '#ffffff' : '#0f172a', fontSize: 15, lineHeight: 21 }}>
-        {text}
-      </Text>
-      {Boolean(time) && (
-        <Text
-          style={{
-            marginTop: 3,
-            alignSelf: 'flex-end',
-            fontSize: 11,
-            color: mine ? 'rgba(255,255,255,0.75)' : '#94a3b8',
-          }}
-        >
-          {time}
-        </Text>
-      )}
+    <View style={[styles.bubble, styles.other]}>
+      <Text style={styles.text}>{text}</Text>
+      {Boolean(time) && <Text style={styles.time}>{time}</Text>}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  bubble: {
+    maxWidth: '80%',
+    marginVertical: 3,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 19,
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.07,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  mine: {
+    alignSelf: 'flex-end',
+    borderTopRightRadius: 5,
+    borderBottomRightRadius: 19,
+    borderBottomLeftRadius: 19,
+    borderTopLeftRadius: 19,
+    borderWidth: 1,
+    borderColor: 'rgba(94, 234, 212, 0.45)',
+    shadowColor: '#0f766e',
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+  },
+  other: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 5,
+    borderBottomLeftRadius: 19,
+    borderBottomRightRadius: 19,
+    borderTopRightRadius: 19,
+    borderWidth: 1,
+    borderColor: '#dcebe6',
+  },
+  text: {
+    color: '#0f172a',
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  mineText: {
+    color: '#ffffff',
+  },
+  time: {
+    marginTop: 3,
+    alignSelf: 'flex-end',
+    fontSize: 10.5,
+    color: '#94a3b8',
+    fontVariant: ['tabular-nums'],
+  },
+  mineTime: {
+    color: 'rgba(236, 254, 255, 0.82)',
+  },
+});

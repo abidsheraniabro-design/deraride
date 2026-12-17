@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import type { ActiveRideDriverInfo } from '@/hooks/useCustomerActiveRide';
 import { placeText } from '@/lib/contact';
 import type { Ride } from '@/store/rideStore';
@@ -97,6 +98,13 @@ export function CustomerActiveRideCard({
 
   return (
     <View style={styles.card} pointerEvents="box-none">
+      <LinearGradient
+        pointerEvents="none"
+        colors={isPending ? ['#ffffff', '#fff8e7'] : ['#ffffff', '#e9fbf5']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
       <View style={styles.topRow}>
         <View style={[styles.iconWrap, ride.status === 'pending' && styles.iconPending]}>
           <Ionicons
@@ -159,18 +167,19 @@ export function CustomerActiveRideCard({
 const styles = StyleSheet.create({
   card: {
     marginHorizontal: 12,
-    marginTop: 8,
+    marginTop: 10,
     backgroundColor: '#ffffff',
-    borderRadius: 16,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#d7ebe4',
-    padding: 12,
-    gap: 8,
-    elevation: 6,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.16,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
+    borderColor: 'rgba(45, 212, 191, 0.55)',
+    padding: 13,
+    gap: 9,
+    overflow: 'hidden',
+    elevation: 10,
+    shadowColor: '#0f766e',
+    shadowOpacity: 0.28,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 7 },
   },
   topRow: {
     flexDirection: 'row',
@@ -178,15 +187,24 @@ const styles = StyleSheet.create({
     gap: 9,
   },
   iconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#1f8a70',
+    borderWidth: 1.5,
+    borderColor: 'rgba(204, 251, 241, 0.9)',
+    shadowColor: '#2dd4bf',
+    shadowOpacity: 0.65,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 4,
   },
   iconPending: {
     backgroundColor: '#fef3c7',
+    borderColor: '#fde68a',
+    shadowColor: '#f59e0b',
   },
   headlineWrap: {
     flex: 1,
@@ -221,9 +239,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#1f8a70',
-    borderRadius: 10,
-    paddingVertical: 10,
+    backgroundColor: '#0f766e',
+    borderRadius: 14,
+    paddingVertical: 11,
+    shadowColor: '#0f766e',
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
   },
   openBtnText: {
     color: '#ffffff',
@@ -231,12 +254,14 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   cancelBtn: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#fee2e2',
-    borderRadius: 10,
-    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(248, 113, 113, 0.45)',
+    borderRadius: 14,
+    paddingVertical: 11,
   },
   cancelBtnText: {
     color: '#b91c1c',

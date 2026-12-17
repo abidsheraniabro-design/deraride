@@ -265,6 +265,12 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   return (
     <>
       <View style={styles.card}>
+        <View style={styles.rolePill}>
+          <View style={styles.roleDot} />
+          <Text style={styles.rolePillText}>
+            {driverView ? 'YOUR DRIVER' : 'CUSTOMER'}
+          </Text>
+        </View>
         <View style={styles.topRow}>
           <Pressable
             disabled={!avatarOk}
@@ -389,12 +395,45 @@ export function RideContactCard({ rideId }: { rideId: string }) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#ffffff',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#d1d5db',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 6,
+    marginHorizontal: 12,
+    marginTop: 8,
+    marginBottom: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(31, 138, 112, 0.18)',
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    gap: 7,
+    shadowColor: '#0f766e',
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 4,
+  },
+  rolePill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#e6fbf5',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(31, 138, 112, 0.3)',
+  },
+  roleDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#2dd4bf',
+  },
+  rolePillText: {
+    color: '#0f766e',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.7,
   },
   topRow: {
     flexDirection: 'row',
@@ -402,17 +441,24 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   avatarWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     overflow: 'hidden',
-    backgroundColor: '#e2f2ee',
+    backgroundColor: '#dff7f1',
+    borderWidth: 2,
+    borderColor: 'rgba(45, 212, 191, 0.8)',
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#2dd4bf',
+    shadowOpacity: 0.45,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 3,
   },
   avatar: {
-    width: 44,
-    height: 44,
+    width: 46,
+    height: 46,
   },
   avatarInitials: {
     color: '#1f8a70',
@@ -425,8 +471,8 @@ const styles = StyleSheet.create({
   },
   name: {
     color: '#0f172a',
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 15.5,
+    fontWeight: '800',
   },
   metaRow: {
     flexDirection: 'row',
@@ -449,22 +495,29 @@ const styles = StyleSheet.create({
     fontWeight: '400',
   },
   waButton: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#dcfce7',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(21, 128, 61, 0.3)',
   },
   callButton: {
     marginLeft: 'auto',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
-    backgroundColor: '#1f8a70',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 15,
+    backgroundColor: '#0f766e',
+    shadowColor: '#0f766e',
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
   },
   callButtonText: {
     color: '#ffffff',
@@ -475,19 +528,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#f8fafc',
-    borderRadius: 10,
+    backgroundColor: '#f0fdfa',
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
+    borderColor: 'rgba(31, 138, 112, 0.22)',
     paddingHorizontal: 8,
-    paddingVertical: 5,
+    paddingVertical: 6,
   },
   carThumbWrap: {
     width: 60,
     height: 40,
-    borderRadius: 6,
+    borderRadius: 9,
     overflow: 'hidden',
-    backgroundColor: '#e2e8f0',
+    backgroundColor: '#dff7f1',
     alignItems: 'center',
     justifyContent: 'center',
   },

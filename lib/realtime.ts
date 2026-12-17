@@ -131,12 +131,15 @@ export async function setDriverLive(
   }
   const { error } = await supabase
     .from('drivers_live')
-    .upsert({
-      driver_id: driverId,
-      lat: coords.latitude,
-      lng: coords.longitude,
-      heading: coords.heading,
-      updated_at: new Date().toISOString(),
-    });
+    .upsert(
+      {
+        driver_id: driverId,
+        lat: coords.latitude,
+        lng: coords.longitude,
+        heading: coords.heading ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'driver_id' },
+    );
   if (error) throw error;
 }

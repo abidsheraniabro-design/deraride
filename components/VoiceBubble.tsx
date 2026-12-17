@@ -80,7 +80,7 @@ export function VoiceBubble({
     }
   }
 
-  const ink = mine ? '#ffffff' : '#1f8a70';
+  const ink = mine ? '#ffffff' : '#0f766e';
   const muted = mine ? 'rgba(255,255,255,0.78)' : '#64748b';
 
   return (
@@ -91,18 +91,18 @@ export function VoiceBubble({
         minWidth: 186,
         marginVertical: 3,
         paddingHorizontal: 12,
-        paddingVertical: 9,
-        borderRadius: 16,
-        borderTopRightRadius: mine ? 4 : 16,
-        borderTopLeftRadius: mine ? 16 : 4,
-        backgroundColor: mine ? '#1f8a70' : '#ffffff',
-        borderWidth: mine ? 0 : StyleSheet.hairlineWidth,
-        borderColor: '#e2e8f0',
-        shadowColor: '#0f172a',
-        shadowOpacity: 0.05,
-        shadowRadius: 2,
-        shadowOffset: { width: 0, height: 1 },
-        elevation: 1,
+        paddingVertical: 10,
+        borderRadius: 19,
+        borderTopRightRadius: mine ? 5 : 19,
+        borderTopLeftRadius: mine ? 19 : 5,
+        backgroundColor: mine ? '#0f766e' : '#ffffff',
+        borderWidth: 1,
+        borderColor: mine ? 'rgba(94, 234, 212, 0.42)' : '#dcebe6',
+        shadowColor: mine ? '#0f766e' : '#0f172a',
+        shadowOpacity: mine ? 0.2 : 0.06,
+        shadowRadius: mine ? 7 : 4,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
       }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
