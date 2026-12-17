@@ -10,7 +10,7 @@ Live URLs:
 
 ## Before publishing to Google Cloud OAuth Branding
 
-- Replace the placeholder contact email `support@deraride.app` in `index.html`, `privacy.html` and `terms.html` with a real, monitored inbox.
+- Contact email on the site is `abidsheraniabro@gmail.com` (set in `index.html`, `privacy.html` and `terms.html`). Update all three plus the footer if it ever changes.
 - `google-site-verification.html` is only a placeholder. When Google Search Console gives you a real `google<hex>.html` file, add that file to this folder **without renaming it**, push to `main`, wait for the Pages deploy, then click **Verify**.
 
 ## Google Cloud Console values
