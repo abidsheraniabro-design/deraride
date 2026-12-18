@@ -1,3 +1,4 @@
+import { devLog, devWarn } from './logger';
 import * as WebBrowser from 'expo-web-browser';
 import { Linking, Platform } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
@@ -91,20 +92,20 @@ function waitForCallback(startUrl: string, progress: AuthProgress): Promise<stri
       if (settled) return;
       settled = true;
       cleanup();
-      console.log('[auth] callback URL received:', url);
+      devLog('[auth] callback URL received:', url);
       resolve(url);
     };
     const fail = (message: string) => {
       if (settled) return;
       settled = true;
       cleanup();
-      console.warn('[auth] failed:', message);
+      devWarn('[auth] failed:', message);
       reject(new Error(message));
     };
 
     // Deep-link fallback: works even when the in-app browser cannot report back.
     subscription = Linking.addEventListener('url', event => {
-      console.log('[auth] Linking url event', event.url.split('?')[0]);
+      devLog('[auth] Linking url event', event.url.split('?')[0]);
       if (isAuthCallback(event.url)) succeed(event.url);
     });
     timeout = setTimeout(() => fail(
@@ -119,20 +120,20 @@ function waitForCallback(startUrl: string, progress: AuthProgress): Promise<stri
         if (!initialUrlChecked) {
           initialUrlChecked = true;
           const initial = await Linking.getInitialURL();
-          if (initial) console.log('[auth] initial url', initial);
+          if (initial) devLog('[auth] initial url', initial);
           if (initial && isAuthCallback(initial)) {
             succeed(initial);
             return;
           }
         }
       } catch (error) {
-        console.warn('[auth] getInitialURL failed', describeError(error));
+        devWarn('[auth] getInitialURL failed', describeError(error));
       }
 
       try {
         progress(Platform.OS === 'android' ? 'Opening browser…' : 'Opening Google…');
         const result = await WebBrowser.openAuthSessionAsync(startUrl, 'deraride://auth-callback');
-        console.log('[auth] browser result', result.type, result.type === 'success' && result.url ? result.url : '');
+        devLog('[auth] browser result', result.type, result.type === 'success' && result.url ? result.url : '');
         if (result.type === 'success' && result.url) {
           succeed(result.url);
           return;
@@ -148,7 +149,7 @@ function waitForCallback(startUrl: string, progress: AuthProgress): Promise<stri
       } catch (error) {
         // No Custom Tabs browser, or the intent could not start. Open the system
         // browser directly and rely on the Linking listener above.
-        console.warn('[auth] openAuthSessionAsync failed, trying Linking.openURL:', describeError(error));
+        devWarn('[auth] openAuthSessionAsync failed, trying Linking.openURL:', describeError(error));
         progress('Opening your browser…');
         try {
           await Linking.openURL(startUrl);
@@ -178,11 +179,11 @@ export function signInWithGoogle(progress: AuthProgress = () => {}): Promise<Ses
 export function completeAuthCallbackUrl(rawUrl: string): Promise<Session> {
   const existing = callbackExchanges.get(rawUrl);
   if (existing) {
-    console.log('[auth] duplicate callback delivery — reusing the in-flight exchange');
+    devLog('[auth] duplicate callback delivery — reusing the in-flight exchange');
     return existing;
   }
   const exchange = (async (): Promise<Session> => {
-    console.log('[auth] processing callback URL:', rawUrl);
+    devLog('[auth] processing callback URL:', rawUrl);
     if (!isAuthCallback(rawUrl)) {
       throw new Error(`Unexpected auth callback URL: ${rawUrl}`);
     }
@@ -203,7 +204,7 @@ export function completeAuthCallbackUrl(rawUrl: string): Promise<Session> {
             'Timed out while storing the Google session.',
           );
     if (exchangeError) {
-      console.warn('[auth] exchange failed:', describeError(exchangeError));
+      devWarn('[auth] exchange failed:', describeError(exchangeError));
       throw new Error(
         `${callback.kind === 'code' ? 'exchangeCodeForSession' : 'setSession'} failed: ${describeError(exchangeError)}`,
       );
@@ -232,7 +233,7 @@ async function runSignIn(progress: AuthProgress): Promise<Session> {
     'Timed out while reading the saved session. Check your internet connection and try again.',
   );
   if (existing.session) {
-    console.log('[auth] existing session found, skipping browser');
+    devLog('[auth] existing session found, skipping browser');
     progress('Already signed in.');
     return existing.session;
   }

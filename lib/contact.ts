@@ -1,3 +1,4 @@
+import { devLog } from './logger';
 import { Linking } from 'react-native';
 
 /** Phone number helpers shared by ride chat, driver request popup and profiles. */
@@ -50,7 +51,7 @@ export async function openExternalUrl(url: string, label: string) {
   try {
     await Linking.openURL(url);
   } catch (error) {
-    console.log(`[contact] ${label} failed`, error);
+    devLog(`[contact] ${label} failed`, error);
   }
 }
 

@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
@@ -76,7 +77,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
       .eq('id', rideId)
       .maybeSingle();
     if (error) {
-      console.log('[ride-contact] ride load failed', error.message);
+      devLog('[ride-contact] ride load failed', error.message);
       return null;
     }
     return (data as RideRow | null) ?? null;
@@ -164,7 +165,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
         .eq('id', otherId)
         .maybeSingle();
       if (!mounted) return;
-      if (profileError) console.log('[ride-contact] profile load failed', profileError.message);
+      if (profileError) devLog('[ride-contact] profile load failed', profileError.message);
       setProfile((profileData as OtherProfile | null) ?? null);
 
       if (otherIsDriver) {
@@ -174,7 +175,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
           .eq('user_id', otherId)
           .maybeSingle();
         if (!mounted) return;
-        if (carError) console.log('[ride-contact] driver profile load failed', carError.message);
+        if (carError) devLog('[ride-contact] driver profile load failed', carError.message);
         setCar((carData as OtherCar | null) ?? null);
       }
       if (mounted) setProfileDone(true);
@@ -223,7 +224,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
       })
       .catch(error => {
         if (mounted) setCity('');
-        console.log('[ride-contact] city lookup failed', error);
+        devLog('[ride-contact] city lookup failed', error);
       })
       .finally(() => {
         if (mounted) setCityLoading(false);

@@ -1,3 +1,4 @@
+import { devLog } from './logger';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
@@ -118,7 +119,7 @@ async function readCache(): Promise<UpdateCache | null> {
     if (release && (!release.tag || !release.apkUrl)) return { fetchedAt: parsed.fetchedAt, release: null };
     return { fetchedAt: parsed.fetchedAt, release };
   } catch (error) {
-    console.log('[updater] cache read failed', errorText(error));
+    devLog('[updater] cache read failed', errorText(error));
     return null;
   }
 }
@@ -127,7 +128,7 @@ async function writeCache(cache: UpdateCache): Promise<void> {
   try {
     await AsyncStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(cache));
   } catch (error) {
-    console.log('[updater] cache write failed', errorText(error));
+    devLog('[updater] cache write failed', errorText(error));
   }
 }
 
@@ -189,7 +190,7 @@ async function fetchLatestRelease(): Promise<UpdateRelease | null> {
     },
   });
   if (response.status === 404) {
-    console.log('[updater] no releases published yet');
+    devLog('[updater] no releases published yet');
     return null;
   }
   if (!response.ok) {
@@ -239,7 +240,7 @@ export async function checkForUpdate(options?: { force?: boolean }): Promise<Upd
   const cached = await readCache();
 
   if (!options?.force && cached && now - cached.fetchedAt < UPDATE_CACHE_TTL_MS) {
-    console.log(
+    devLog(
       `[updater] using cached release check (${cached.release?.tag ?? 'none'}) from ${new Date(cached.fetchedAt).toISOString()}`,
     );
     return buildCheckResult(currentVersion, cached.release, cached.fetchedAt, true, null);
@@ -249,13 +250,13 @@ export async function checkForUpdate(options?: { force?: boolean }): Promise<Upd
     const release = await fetchLatestRelease();
     await writeCache({ fetchedAt: now, release });
     const result = buildCheckResult(currentVersion, release, now, false, null);
-    console.log(
+    devLog(
       `[updater] checked GitHub: current=${currentVersion} latest=${release?.tag ?? 'none'} updateAvailable=${result.updateAvailable}`,
     );
     return result;
   } catch (error) {
     const message = errorText(error);
-    console.log('[updater] check failed', message);
+    devLog('[updater] check failed', message);
     if (cached) {
       return buildCheckResult(currentVersion, cached.release, cached.fetchedAt, true, message);
     }
@@ -295,10 +296,10 @@ export async function downloadUpdateApk(
   try {
     await FileSystem.deleteAsync(apkUri, { idempotent: true });
   } catch (error) {
-    console.log('[updater] could not clear previous update file', errorText(error));
+    devLog('[updater] could not clear previous update file', errorText(error));
   }
 
-  console.log(`[updater] downloading ${release.tag} APK from ${release.apkUrl}`);
+  devLog(`[updater] downloading ${release.tag} APK from ${release.apkUrl}`);
   const resumable = FileSystem.createDownloadResumable(
     release.apkUrl,
     apkUri,
@@ -322,7 +323,7 @@ export async function downloadUpdateApk(
     await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => undefined);
     throw new Error('Downloaded update file is incomplete. Please try again.');
   }
-  console.log(`[updater] downloaded APK (${size} bytes) to ${result.uri}`);
+  devLog(`[updater] downloaded APK (${size} bytes) to ${result.uri}`);
   return result.uri;
 }
 
@@ -336,7 +337,7 @@ export async function installUpdateApk(apkUri: string): Promise<void> {
     throw new Error('In-app updates are only supported on Android.');
   }
   const contentUri = await FileSystem.getContentUriAsync(apkUri);
-  console.log('[updater] launching package installer');
+  devLog('[updater] launching package installer');
   await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
     data: contentUri,
     flags: 1,
@@ -353,7 +354,7 @@ export async function openInstallPermissionSettings(): Promise<void> {
       data: `package:${pkg}`,
     });
   } catch (error) {
-    console.log('[updater] unknown-sources settings failed, opening app details', errorText(error));
+    devLog('[updater] unknown-sources settings failed, opening app details', errorText(error));
     await IntentLauncher.startActivityAsync('android.settings.APPLICATION_DETAILS_SETTINGS', {
       data: `package:${pkg}`,
     });

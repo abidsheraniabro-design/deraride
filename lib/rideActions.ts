@@ -1,3 +1,4 @@
+import { devWarn } from './logger';
 import { supabase } from './supabase';
 
 /** Statuses a customer or driver can still act on. */
@@ -31,7 +32,7 @@ export async function cancelRide(
     p_reason: reason,
   });
   if (error) {
-    console.warn('[ride-actions] cancel_ride failed', error.message);
+    devWarn('[ride-actions] cancel_ride failed', error.message);
     return { error: rpcError(error, 'Could not cancel the ride.') };
   }
   if (!data) {
@@ -52,7 +53,7 @@ export async function releaseRide(rideId: string): Promise<ActionResult> {
     p_ride_id: rideId,
   });
   if (error) {
-    console.warn('[ride-actions] release_ride failed', error.message);
+    devWarn('[ride-actions] release_ride failed', error.message);
     return { error: rpcError(error, 'Could not release the ride.') };
   }
   if (!data) {

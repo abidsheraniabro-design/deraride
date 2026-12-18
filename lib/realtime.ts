@@ -1,3 +1,4 @@
+import { devLog } from './logger';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 
@@ -21,25 +22,25 @@ export type RealtimeChannelStatus =
 export async function ensureRealtimeAuth(label: string): Promise<boolean> {
   try {
     const { data, error } = await supabase.auth.getSession();
-    if (error) console.log(`[realtime:${label}] getSession failed`, error.message);
+    if (error) devLog(`[realtime:${label}] getSession failed`, error.message);
     let session = data.session;
     const nowSeconds = Math.floor(Date.now() / 1000);
     if (session?.expires_at && session.expires_at <= nowSeconds + 30) {
       const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
-      if (refreshError) console.log(`[realtime:${label}] refreshSession failed`, refreshError.message);
+      if (refreshError) devLog(`[realtime:${label}] refreshSession failed`, refreshError.message);
       if (refreshed.session) session = refreshed.session;
     }
     if (!session?.access_token) {
-      console.log(`[realtime:${label}] no valid session; skipping Realtime subscribe`);
+      devLog(`[realtime:${label}] no valid session; skipping Realtime subscribe`);
       return false;
     }
     await supabase.realtime.setAuth(session.access_token);
-    console.log(
+    devLog(
       `[realtime:${label}] realtime auth set for user ${session.user.id} (expires ${session.expires_at ?? 'unknown'})`,
     );
     return true;
   } catch (error) {
-    console.log(
+    devLog(
       `[realtime:${label}] auth setup failed`,
       error instanceof Error ? error.message : String(error),
     );
@@ -55,9 +56,9 @@ export function observeChannel(
 ) {
   channel.subscribe((status, err) => {
     if (err) {
-      console.log(`[realtime:${label}] status=${status} error=${err.message || String(err)}`);
+      devLog(`[realtime:${label}] status=${status} error=${err.message || String(err)}`);
     } else {
-      console.log(`[realtime:${label}] status=${status}`);
+      devLog(`[realtime:${label}] status=${status}`);
     }
     onStatus?.(status as RealtimeChannelStatus, err ?? null);
   });
@@ -77,47 +78,13 @@ export function logRealtimePayload(label: string, payload: unknown) {
   } catch {
     serialized = String(payload);
   }
-  console.log(
+  devLog(
     `[realtime:${label}] eventType=${value.eventType ?? 'broadcast'} new=${serialized}`,
   );
 }
 
 export function rideChannel(rideId: string) {
   return supabase.channel(`ride:${rideId}`);
-}
-
-export type RideLocationEvent = 'location' | 'customer_location';
-
-export async function createRideLocationBroadcaster(
-  rideId: string,
-  event: RideLocationEvent = 'location',
-) {
-  const authed = await ensureRealtimeAuth(`ride-location-broadcast:${rideId}`);
-  if (!authed) throw new Error('Not signed in: cannot share live location.');
-  const channel = rideChannel(rideId);
-  await new Promise<void>((resolve, reject) => {
-    channel.subscribe((status, err) => {
-      console.log(
-        `[realtime:ride-location-broadcast:${rideId}:${event}] status=${status}${err ? ` error=${err.message}` : ''}`,
-      );
-      if (status === 'SUBSCRIBED') resolve();
-      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        reject(new Error('Realtime location channel could not connect.'));
-      }
-    });
-  });
-  return {
-    send: async (payload: { lat: number; lng: number; heading?: number | null }) => {
-      await channel.send({
-        type: 'broadcast',
-        event,
-        payload: { ...payload, ts: Date.now() },
-      });
-    },
-    close: () => {
-      void supabase.removeChannel(channel);
-    },
-  };
 }
 
 export async function setDriverLive(

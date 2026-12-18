@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -61,7 +62,7 @@ async function saveStoredHiddenIds(userId: string, ids: Set<string>) {
     const list = Array.from(ids).slice(-MAX_STORED_HIDES);
     await AsyncStorage.setItem(`${HIDE_STORAGE_PREFIX}${userId}`, JSON.stringify(list));
   } catch (error) {
-    console.log('[driver-dashboard] hidden rides save failed', error);
+    devLog('[driver-dashboard] hidden rides save failed', error);
   }
 }
 
@@ -165,7 +166,7 @@ export default function Dashboard() {
         .insert({ driver_id: user.id, ride_id: ride.id })
         .then(({ error }) => {
           if (error && error.code !== '23505') {
-            console.log('[driver-dashboard] ride_hides insert failed', error.message);
+            devLog('[driver-dashboard] ride_hides insert failed', error.message);
           }
         });
       removePendingRide(ride.id);
@@ -200,7 +201,7 @@ export default function Dashboard() {
       if (profileError) Alert.alert('Driver profile unavailable', profileError.message);
       if (hidesError) {
         // Table may not exist until migration 0006 is applied; local hides still work.
-        console.log('[driver-dashboard] ride_hides load failed', hidesError.message);
+        devLog('[driver-dashboard] ride_hides load failed', hidesError.message);
       }
       setOnline(Boolean(profile?.is_online));
       if (ridesError) Alert.alert('Requests unavailable', ridesError.message);
@@ -324,7 +325,7 @@ export default function Dashboard() {
     const heartbeat = setInterval(() => {
       if (!active || !latestCoordsRef.current) return;
       void setDriverLive(user.id, latestCoordsRef.current, true)
-        .catch(error => console.log('[driver-dashboard] drivers_live heartbeat failed', error instanceof Error ? error.message : error));
+        .catch(error => devLog('[driver-dashboard] drivers_live heartbeat failed', error instanceof Error ? error.message : error));
     }, FALLBACK_POLL_MS);
     return () => { active = false; clearInterval(heartbeat); subscription?.remove(); };
   }, [online, user]);

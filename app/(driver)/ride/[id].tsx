@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -107,7 +108,7 @@ export default function DriverRide() {
       const { data, error } = await supabase.from('rides').select('*').eq('id', id).maybeSingle();
       if (!mounted) return;
       if (error) {
-        console.log('[driver-ride] fallback fetch failed', error.message);
+        devLog('[driver-ride] fallback fetch failed', error.message);
         return;
       }
       if (data) applyRide(data as Ride);

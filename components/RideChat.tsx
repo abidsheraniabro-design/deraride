@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -185,7 +186,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
           setLoadError(error.message);
           setLoading(false);
         } else {
-          console.log('[realtime:chat] fallback poll failed', error.message);
+          devLog('[realtime:chat] fallback poll failed', error.message);
         }
         return;
       }
@@ -278,7 +279,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
       sendFallbackTimer.current = setTimeout(() => {
         sendFallbackTimer.current = null;
         if (lastRealtimeAtRef.current >= sentAt) return;
-        console.log('[realtime:chat] no realtime event 3s after send; fetching messages');
+        devLog('[realtime:chat] no realtime event 3s after send; fetching messages');
         void fetchMessages(false).then(() => {
           if (atBottom.current) scrollToEnd();
         });

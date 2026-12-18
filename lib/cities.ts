@@ -1,4 +1,3 @@
-import type { Coordinates } from './location';
 
 export type CityPreset = {
   name: string;
@@ -21,13 +20,3 @@ export const CITY_PRESETS: CityPreset[] = [
   { name: 'Jhatpat', latitude: 28.3747, longitude: 68.3519 },
   { name: 'Gandawah', latitude: 28.1333, longitude: 67.4333 },
 ];
-
-export function findCityPreset(name: string | null | undefined): CityPreset | undefined {
-  const wanted = (name || '').trim().toLowerCase();
-  if (!wanted) return undefined;
-  return CITY_PRESETS.find(city => city.name.toLowerCase() === wanted);
-}
-
-export function presetCoords(city: CityPreset): Coordinates {
-  return { latitude: city.latitude, longitude: city.longitude };
-}

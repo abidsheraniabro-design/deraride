@@ -1,3 +1,4 @@
+import { devLog } from './logger';
 import * as Notifications from 'expo-notifications';
 
 let configured = false;
@@ -29,6 +30,6 @@ export async function notifyLocal(title: string, body: string) {
       trigger: null,
     });
   } catch (error) {
-    console.log('[ride-alerts] local notification failed', error);
+    devLog('[ride-alerts] local notification failed', error);
   }
 }

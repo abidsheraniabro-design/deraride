@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
@@ -33,7 +34,7 @@ export default function History() {
       .select('*')
       .eq('customer_id', user.id)
       .order('created_at', { ascending: false });
-    if (error) console.log('[customer-history] load failed', error.message);
+    if (error) devLog('[customer-history] load failed', error.message);
     setRides((data || []) as Ride[]);
     setLoading(false);
   }, [user]);

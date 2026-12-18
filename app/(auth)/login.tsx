@@ -1,3 +1,4 @@
+import { devLog, devWarn } from '@/lib/logger';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -24,7 +25,7 @@ export default function Login() {
   async function login() {
     if (busy) return;
     // Visible proof that the touch reached the handler, in the UI and in logcat.
-    console.log('[auth] Continue with Google pressed');
+    devLog('[auth] Continue with Google pressed');
     setError('');
     setBusy(true);
     setStatus('Starting…');
@@ -38,7 +39,7 @@ export default function Login() {
       router.replace('/');
     } catch (e) {
       const message = describeError(e);
-      console.warn('[auth] sign-in error:', message);
+      devWarn('[auth] sign-in error:', message);
       setError(message);
       Alert.alert('Google sign-in failed', message);
     } finally {
@@ -125,7 +126,7 @@ export default function Login() {
 
         <View style={styles.footer}>
           <Text style={styles.footerName}>Developed by Abid Sherani</Text>
-          <Text style={styles.footerVersion}>v1.0.16</Text>
+          <Text style={styles.footerVersion}>v1.0.17</Text>
         </View>
       </ScrollView>
     </ScenicBackdrop>

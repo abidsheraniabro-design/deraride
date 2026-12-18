@@ -6,8 +6,8 @@ import { withRetry } from './network';
 
 // Small uploads for free-tier storage: max edge 800px, JPEG quality 0.55.
 // If a noisy photo still encodes above ~170 KB, re-encode at 640px / 0.5.
-export const MAX_IMAGE_EDGE = 800;
-export const JPEG_QUALITY = 0.55;
+const MAX_IMAGE_EDGE = 800;
+const JPEG_QUALITY = 0.55;
 const FALLBACK_IMAGE_EDGE = 640;
 const FALLBACK_JPEG_QUALITY = 0.5;
 const TARGET_MAX_BYTES = 170 * 1024;
@@ -76,16 +76,6 @@ export async function readCompressedBase64(uri: string): Promise<string> {
   return base64;
 }
 
-/** Compress + read base64 in one call. */
-export async function compressImageToBase64(
-  uri: string,
-  width?: number,
-  height?: number,
-): Promise<string> {
-  const compressed = await compressImageFile(uri, width, height);
-  return readCompressedBase64(compressed.uri);
-}
-
 /**
  * Upload compressed JPEG base64 as an ArrayBuffer (no FormData/Blob/URI) to a
  * fixed path with upsert. Each attempt decodes fresh bytes; one retry after a
@@ -108,19 +98,4 @@ export async function uploadBase64Image(
   // app and Supabase CDN fetch the freshly uploaded image.
   const publicUrl = supabase.storage.from(bucket).getPublicUrl(path).data.publicUrl;
   return `${publicUrl}?v=${Date.now()}`;
-}
-
-/**
- * Compress and upload to a fixed object path with upsert so choosing a new
- * photo replaces the old file instead of leaving duplicates in storage.
- */
-export async function uploadCompressedImage(
-  bucket: 'avatars' | 'car-photos',
-  path: string,
-  uri: string,
-  width?: number,
-  height?: number,
-): Promise<string> {
-  const base64 = await compressImageToBase64(uri, width, height);
-  return uploadBase64Image(bucket, path, base64);
 }

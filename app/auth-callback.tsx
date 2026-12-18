@@ -1,3 +1,4 @@
+import { devLog, devWarn } from '@/lib/logger';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
@@ -26,7 +27,7 @@ export default function AuthCallback() {
       try {
         const initial = await Linking.getInitialURL();
         if (initial && initial.startsWith(CALLBACK_PREFIX)) {
-          console.log('[auth] cold-start callback URL:', initial);
+          devLog('[auth] cold-start callback URL:', initial);
           const next = await completeAuthCallbackUrl(initial);
           if (!mounted) return;
           useAuthStore.setState({ session: next });
@@ -37,7 +38,7 @@ export default function AuthCallback() {
         }
       } catch (e) {
         const message = describeError(e);
-        console.warn('[auth] callback route failed:', message);
+        devWarn('[auth] callback route failed:', message);
         if (mounted) {
           setError(message);
           setProcessing(false);

@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -121,7 +122,7 @@ export function UpdatePrompt() {
       setPhase('opened');
     } catch (caught) {
       const message = errorMessage(caught);
-      console.log('[updater] update flow failed', message);
+      devLog('[updater] update flow failed', message);
       setError(message);
       setPhase('error');
     }
@@ -132,7 +133,7 @@ export function UpdatePrompt() {
       await openInstallPermissionSettings();
     } catch (caught) {
       const message = errorMessage(caught);
-      console.log('[updater] could not open settings', message);
+      devLog('[updater] could not open settings', message);
       setError(`Could not open Android settings: ${message}`);
       setPhase('error');
     }

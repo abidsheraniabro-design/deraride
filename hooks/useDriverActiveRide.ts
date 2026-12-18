@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
@@ -27,7 +28,7 @@ export function useDriverActiveRide(userId?: string) {
       .order('created_at', { ascending: false })
       .limit(1);
     if (error) {
-      console.log('[driver-active-ride] load failed', error.message);
+      devLog('[driver-active-ride] load failed', error.message);
       return;
     }
     const rows = (data || []) as Ride[];

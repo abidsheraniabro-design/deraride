@@ -1,3 +1,4 @@
+import { devLog } from './logger';
 import { useEffect, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { watchLocation, type Coordinates } from './location';
@@ -91,7 +92,7 @@ function loadDriverLiveRow(manager: Manager) {
     .then(({ data, error }) => {
       if (manager.closed || manager.driverId !== driverId) return;
       if (error) {
-        console.log('[ride-live] drivers_live fetch failed', error.message);
+        devLog('[ride-live] drivers_live fetch failed', error.message);
         return;
       }
       const coords = coordsFromRow(data as { lat?: number; lng?: number } | null);
@@ -211,7 +212,7 @@ function startSharing(manager: Manager) {
         .eq('customer_id', manager.userId);
       if (error) {
         manager.dbDisabled = true;
-        console.log('[ride-live] customer coordinate mirror disabled', error.message);
+        devLog('[ride-live] customer coordinate mirror disabled', error.message);
       }
     }
   })
@@ -271,7 +272,7 @@ async function connectManager(manager: Manager) {
       'broadcast',
       { event: 'location' },
       ({ payload }: { payload: Record<string, unknown> }) => {
-        console.log(`[realtime:${label}] broadcast location`, JSON.stringify(payload));
+        devLog(`[realtime:${label}] broadcast location`, JSON.stringify(payload));
         if (manager.role !== 'customer') return;
         const latitude = Number(payload?.lat);
         const longitude = Number(payload?.lng);
@@ -283,7 +284,7 @@ async function connectManager(manager: Manager) {
       'broadcast',
       { event: 'customer_location' },
       ({ payload }: { payload: Record<string, unknown> }) => {
-        console.log(`[realtime:${label}] broadcast customer_location`, JSON.stringify(payload));
+        devLog(`[realtime:${label}] broadcast customer_location`, JSON.stringify(payload));
         if (manager.role !== 'driver') return;
         const latitude = Number(payload?.lat);
         const longitude = Number(payload?.lng);

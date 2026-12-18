@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -71,7 +72,7 @@ export default function Onboarding() {
   function reportFailure(label: FailureStage, error: unknown) {
     const detail = describeError(error);
     const line = `${label}: ${detail}`;
-    console.log(`[driver-onboarding] ${label} full error:`, error);
+    devLog(`[driver-onboarding] ${label} full error:`, error);
     setErrorMessage(line);
     setStage('');
     Alert.alert(label, detail);
@@ -84,7 +85,7 @@ export default function Onboarding() {
         try {
           const photo = await pickPhoto(source);
           if (!photo) return;
-          console.log(`[driver-onboarding] ${label} picked`, {
+          devLog(`[driver-onboarding] ${label} picked`, {
             source,
             uri: photo.uri,
             width: photo.width,
@@ -121,7 +122,7 @@ export default function Onboarding() {
           compressImageFile(car.uri, car.width, car.height),
           compressImageFile(avatar.uri, avatar.width, avatar.height),
         ]);
-        console.log('[driver-onboarding] Compression ok', {
+        devLog('[driver-onboarding] Compression ok', {
           car: { width: carCompressed.width, height: carCompressed.height, bytes: carCompressed.size },
           avatar: {
             width: avatarCompressed.width,
@@ -142,7 +143,7 @@ export default function Onboarding() {
           readCompressedBase64(carCompressed.uri),
           readCompressedBase64(avatarCompressed.uri),
         ]);
-        console.log('[driver-onboarding] Base64 read ok', {
+        devLog('[driver-onboarding] Base64 read ok', {
           carBase64Length: carBase64.length,
           avatarBase64Length: avatarBase64.length,
         });
@@ -161,7 +162,7 @@ export default function Onboarding() {
           uploadBase64Image('car-photos', `${user.id}/car.jpg`, carBase64),
           uploadBase64Image('avatars', `${user.id}/avatar.jpg`, avatarBase64),
         ]);
-        console.log('[driver-onboarding] Photo upload ok', { carPhotoUrl, avatarUrl });
+        devLog('[driver-onboarding] Photo upload ok', { carPhotoUrl, avatarUrl });
       } catch (error) {
         reportFailure('Photo upload failed', error);
         return;
@@ -190,7 +191,7 @@ export default function Onboarding() {
           if (d.error) throw d.error;
           return true;
         });
-        console.log('[driver-onboarding] Profile save ok', {
+        devLog('[driver-onboarding] Profile save ok', {
           carPhotoUrl,
           avatarUrl,
           carModel: form.car_model,

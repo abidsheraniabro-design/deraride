@@ -1,7 +1,8 @@
+import { devLog } from '@/lib/logger';
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus, type AudioPlayer } from 'expo-audio';
 import { useEffect, useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { formatTime } from './ChatBubble';
 
 function formatDuration(seconds: number) {
@@ -73,7 +74,7 @@ export function VoiceBubble({
         }
         player.play();
       } catch (error) {
-        console.log('[voice-bubble] playback failed', error);
+        devLog('[voice-bubble] playback failed', error);
       }
     } finally {
       busyRef.current = false;

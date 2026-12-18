@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
@@ -45,7 +46,7 @@ export function useCustomerActiveRide(userId?: string) {
       .limit(1);
     if (!mountedRef.current) return;
     if (error) {
-      console.log('[customer-active-ride] load failed', error.message);
+      devLog('[customer-active-ride] load failed', error.message);
       return;
     }
     const rows = (data || []) as Ride[];

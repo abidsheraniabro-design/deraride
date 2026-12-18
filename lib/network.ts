@@ -1,3 +1,4 @@
+import { devLog } from './logger';
 export const REQUEST_TIMEOUT_MS = 30_000;
 
 function safeJson(value: unknown): string {
@@ -100,7 +101,7 @@ export async function withRetry<T>(
       return await withTimeout(work, timeoutMs, label);
     } catch (error) {
       lastError = error;
-      console.log(`[network] ${label} attempt ${attempt + 1}/${retries + 1} failed:`, error);
+      devLog(`[network] ${label} attempt ${attempt + 1}/${retries + 1} failed:`, error);
       if (attempt < retries) {
         await new Promise(resolve => setTimeout(resolve, 800));
       }

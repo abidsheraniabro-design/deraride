@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -15,6 +16,7 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { RealtimeDebugSettings } from '@/components/RealtimeDebugSettings';
 import { UpdateSection } from '@/components/UpdateSection';
 import { signOut } from '@/lib/auth';
 import { isValidPakistaniMobile, normalizePhoneInput } from '@/lib/contact';
@@ -48,7 +50,6 @@ export default function Profile() {
   const [errorMessage, setErrorMessage] = useState('');
 
   const phoneValid = isValidPakistaniMobile(phone);
-  const phoneError = phone.length > 0 && !phoneValid;
 
   useEffect(
     () => () => {
@@ -76,7 +77,7 @@ export default function Profile() {
 
   function reportFailure(label: FailureStage, error: unknown) {
     const detail = describeError(error);
-    console.log(`[customer-profile] ${label} full error:`, error);
+    devLog(`[customer-profile] ${label} full error:`, error);
     setErrorMessage(`${label}: ${detail}`);
     setStage('');
     Alert.alert(label, detail);
@@ -91,7 +92,7 @@ export default function Profile() {
         try {
           photo = await pickPhoto(source);
           if (!photo) return;
-          console.log('[customer-profile] Photo picked', {
+          devLog('[customer-profile] Photo picked', {
             source,
             width: photo.width,
             height: photo.height,
@@ -108,7 +109,7 @@ export default function Profile() {
           try {
             setStage('Compressing photo…');
             compressed = await compressImageFile(photo.uri, photo.width, photo.height);
-            console.log('[customer-profile] Compression ok', {
+            devLog('[customer-profile] Compression ok', {
               width: compressed.width,
               height: compressed.height,
               bytes: compressed.size,
@@ -122,7 +123,7 @@ export default function Profile() {
           try {
             setStage('Reading photo data…');
             base64 = await readCompressedBase64(compressed.uri);
-            console.log('[customer-profile] Base64 read ok', { length: base64.length });
+            devLog('[customer-profile] Base64 read ok', { length: base64.length });
           } catch (error) {
             reportFailure('Reading base64 failed', error);
             return;
@@ -132,7 +133,7 @@ export default function Profile() {
           try {
             setStage('Uploading photo…');
             url = await uploadBase64Image('avatars', `${profile.id}/avatar.jpg`, base64);
-            console.log('[customer-profile] Photo upload ok', { url });
+            devLog('[customer-profile] Photo upload ok', { url });
           } catch (error) {
             reportFailure('Photo upload failed', error);
             return;
@@ -182,7 +183,7 @@ export default function Profile() {
         if (error) throw error;
         return true;
       });
-      console.log('[customer-profile] Profile save ok', { phone: cleanPhone, hasAvatar: Boolean(avatar) });
+      devLog('[customer-profile] Profile save ok', { phone: cleanPhone, hasAvatar: Boolean(avatar) });
       setPhone(cleanPhone);
       await useAuthStore.getState().refresh();
       setStage('');
@@ -309,6 +310,7 @@ export default function Profile() {
       </Pressable>
 
       <UpdateSection />
+      <RealtimeDebugSettings />
 
       <Pressable
         onPress={async () => {

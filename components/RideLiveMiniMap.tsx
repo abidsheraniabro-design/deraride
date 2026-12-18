@@ -104,7 +104,6 @@ export function RideLiveMiniMap({ rideId }: { rideId: string }) {
   if (!ride || !active || !user) return null;
 
   const self = role === 'customer' ? live.customer : live.driver;
-  const other = role === 'customer' ? live.driver : live.customer;
   const center = live.driver ?? pickup ?? self;
   const distance =
     role === 'customer' && live.driver && pickup

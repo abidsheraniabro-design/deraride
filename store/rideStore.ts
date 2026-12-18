@@ -1,4 +1,3 @@
-import { create } from 'zustand';
 export type Ride = {
   id: string;
   status: string;
@@ -21,5 +20,3 @@ export type Ride = {
   completed_at?: string | null;
   cancelled_at?: string | null;
 };
-type State = { activeRide: Ride | null; setActiveRide: (ride: Ride | null) => void };
-export const useRideStore = create<State>((set) => ({ activeRide: null, setActiveRide: activeRide => set({ activeRide }) }));

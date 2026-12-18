@@ -1,3 +1,4 @@
+import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -202,7 +203,7 @@ export default function Home() {
         if (!mounted.current || routeSeq.current !== mine) return;
         setRoute([]);
         setDistanceKm(null);
-        console.log('[customer-home] route unavailable', error);
+        devLog('[customer-home] route unavailable', error);
       })
       .finally(() => {
         if (mounted.current && routeSeq.current === mine) setRouting(false);

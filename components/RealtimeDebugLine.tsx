@@ -1,4 +1,5 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { useDebugStore } from '@/store/debugStore';
 
 function clock(value: number | null) {
   if (!value) return '—';
@@ -10,6 +11,9 @@ function clock(value: number | null) {
 /**
  * Small diagnostics strip shown on ride/chat/dashboard screens while testing
  * Realtime: channel status + timestamp of the last received event.
+ *
+ * Visible automatically in __DEV__ builds; in release builds it is hidden
+ * unless the tester opts in from Profile → Realtime diagnostics.
  */
 export function RealtimeDebugLine({
   label,
@@ -22,6 +26,8 @@ export function RealtimeDebugLine({
   lastEventAt: number | null;
   lastEventType?: string | null;
 }) {
+  const diagnosticsEnabled = useDebugStore(s => s.realtimeDiagnostics);
+  if (!__DEV__ && !diagnosticsEnabled) return null;
   const healthy = status === 'SUBSCRIBED';
   return (
     <View style={styles.wrap} accessibilityLabel={`Realtime ${label} status ${status}`}>

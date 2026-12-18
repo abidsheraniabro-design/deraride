@@ -2,6 +2,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
+import { RealtimeDebugSettings } from '@/components/RealtimeDebugSettings';
 import { UpdateSection } from '@/components/UpdateSection';
 import { signOut } from '@/lib/auth';
 import { useAuthStore } from '@/store/authStore';
@@ -61,6 +62,7 @@ export default function DriverProfile() {
       </Pressable>
 
       <UpdateSection />
+      <RealtimeDebugSettings />
 
       <Pressable
         onPress={async () => {

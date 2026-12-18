@@ -1,6 +1,6 @@
+import { devLog } from '@/lib/logger';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Image,
   Modal,
   Pressable,
@@ -84,7 +84,7 @@ export function DriverRequestPopup({
       .maybeSingle()
       .then(({ data, error }) => {
         if (!mounted) return;
-        if (error) console.log('[driver-request-popup] customer profile failed', error.message);
+        if (error) devLog('[driver-request-popup] customer profile failed', error.message);
         setCustomer((data as CustomerProfile | null) ?? null);
         setCustomerLoading(false);
       });
