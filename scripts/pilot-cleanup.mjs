@@ -295,16 +295,16 @@ async function deleteSelectedRides(rides, messages) {
   }
 }
 
-async function fetchAllColumnValues(table, column, extraColumns = []) {
+async function fetchAllColumnValues(table, column, keyColumn = 'id') {
   const rows = [];
   let from = 0;
-  const select = ['id', column, ...extraColumns].join(',');
+  const select = [keyColumn, column].join(',');
   while (true) {
     const { data, error } = await supabase
       .from(table)
       .select(select)
       .not(column, 'is', null)
-      .order('id', { ascending: true })
+      .order(keyColumn, { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
     if (error) throw new Error(`Querying ${table}.${column} failed: ${error.message}`);
     rows.push(...(data || []));
@@ -338,15 +338,15 @@ async function fetchReferencedPaths(selectedMessageRideIds) {
   }
 
   // Profile and vehicle photos stay referenced even if unrelated to rides.
-  for (const row of await fetchAllColumnValues('profiles', 'avatar_url')) {
+  for (const row of await fetchAllColumnValues('profiles', 'avatar_url', 'id')) {
     const ref = parseStorageRef(row.avatar_url);
     if (ref) refs.add(`${ref.bucket}/${ref.path}`);
   }
-  for (const row of await fetchAllColumnValues('driver_profiles', 'car_photo_url')) {
+  for (const row of await fetchAllColumnValues('driver_profiles', 'car_photo_url', 'user_id')) {
     const ref = parseStorageRef(row.car_photo_url);
     if (ref) refs.add(`${ref.bucket}/${ref.path}`);
   }
-  for (const row of await fetchAllColumnValues('driver_profiles', 'license_photo_url')) {
+  for (const row of await fetchAllColumnValues('driver_profiles', 'license_photo_url', 'user_id')) {
     const ref = parseStorageRef(row.license_photo_url);
     if (ref) refs.add(`${ref.bucket}/${ref.path}`);
   }
