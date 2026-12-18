@@ -1,6 +1,6 @@
-# Dera Ride v1.0.17 — DB & Storage Hygiene Audit
+# Dera Ride v1.0.17 — DB & Storage Hygiene Audit (v1.0.18 note)
 
-Audit of `supabase/migrations/0001`–`0009` and the current mobile client
+Audit of `supabase/migrations/0001`–`0010` and the current mobile client
 (`app/`, `components/`, `lib/`, `hooks/`, `store/`, `scripts/`). No database
 objects are dropped automatically; review and run any optional SQL manually in
 the Supabase SQL editor only if you are sure no older installed client needs it.
@@ -12,7 +12,8 @@ The 7-day automatic cleanup (`scripts/cleanup-chat.mjs`,
 
 | Object | Used by |
 | --- | --- |
-| `profiles`, `driver_profiles`, `rides`, `messages`, `ratings`, `drivers_live`, `ride_hides` | App queries / writes |
+| `profiles`, `driver_profiles`, `rides`, `messages`, `ratings`, `drivers_live` | App queries / writes |
+| `ride_hides` | Legacy table kept for older installed clients / `pilot-cleanup.mjs`; the v1.0.18+ client no longer reads or writes it (Hide/Skip is a local 3-minute snooze in AsyncStorage) |
 | `RPC book_ride(11 args)` | `app/(customer)/home.tsx` |
 | `RPC cancel_ride`, `release_ride` | `lib/rideActions.ts` |
 | `enforce_ride_transition` trigger | Ride state machine / metadata updates |
@@ -21,7 +22,7 @@ The 7-day automatic cleanup (`scripts/cleanup-chat.mjs`,
 | `handle_new_user` trigger | OAuth profile creation |
 | Storage buckets `avatars`, `car-photos` | Profile / car photo uploads (`lib/images.ts`) |
 | Storage bucket `chat-voice` | Voice notes (`components/RideChat.tsx`) |
-| Policies: profiles, driver_profiles, drivers_live, rides (participants/online drivers), messages (read/send), ratings (read/rate completed), ride_hides, chat-voice, avatars, car-photos | Current queries + Realtime RLS |
+| Policies: profiles, driver_profiles, drivers_live, rides (participants/online drivers), messages (read/send), ratings (read/rate completed), chat-voice, avatars, car-photos (and legacy ride_hides) | Current queries + Realtime RLS |
 
 ## Legacy / unused objects left by older migrations
 
@@ -57,6 +58,8 @@ order by p.proname, args;
 select table_schema, table_name
 from information_schema.views
 where table_schema = 'public';
+
+-- v1.0.18 adds supabase/migrations/0010_booking_resilience.sql (replaces book_ride with stale-pending replacement)
 
 -- Check whether legacy columns still hold data before dropping
 select count(*) filter (where image_url is not null) as messages_with_image_url,

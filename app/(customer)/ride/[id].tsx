@@ -23,6 +23,7 @@ import { haversineKm, type Coordinates } from '@/lib/location';
 import { useRideLiveLocation } from '@/lib/rideLive';
 import { cancelRide } from '@/lib/rideActions';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
+import { notifyRideCancelled } from '@/lib/rideSession';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
@@ -213,6 +214,13 @@ export default function CustomerRide() {
       });
   }, [ride, pickup, drop, live.driver]);
 
+  // Cancellation clears local active-ride state + caches immediately, and the
+  // dedicated cancelled state below appears for local, Realtime and polling
+  // cancellations alike.
+  useEffect(() => {
+    if (ride?.id && ride.status === 'cancelled') notifyRideCancelled(ride.id);
+  }, [ride?.id, ride?.status]);
+
   async function cancelActive() {
     if (!ride || cancelling) return;
     setCancelling(true);
@@ -222,14 +230,12 @@ export default function CustomerRide() {
       Alert.alert('Could not cancel ride', error);
       return;
     }
-    // Clear the local active ride immediately, then return Home where the
-    // floating active-ride card re-checks the cancelled ride and frees booking.
+    notifyRideCancelled(ride.id);
     setRide(previous =>
       previous
         ? { ...previous, status: 'cancelled', cancelled_at: new Date().toISOString() }
         : previous,
     );
-    router.replace('/(customer)/home');
   }
 
   function confirmCancel() {
@@ -256,6 +262,57 @@ export default function CustomerRide() {
       <View style={[styles.screen, styles.center]}>
         <ActivityIndicator color="#1f8a70" />
         <Text style={styles.muted}>Loading ride…</Text>
+      </View>
+    );
+  }
+
+  if (ride.status === 'cancelled') {
+    const driverCancelled = ride.cancel_reason === 'driver_cancelled';
+    return (
+      <View style={styles.screen}>
+        <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+          <Pressable
+            onPress={() => router.replace('/(customer)/home')}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Home"
+            style={styles.backBtn}
+          >
+            <Ionicons name="chevron-back" size={22} color="#0f172a" />
+          </Pressable>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.headerTitle}>Your ride</Text>
+            <Text numberOfLines={1} style={styles.headerSubtitle}>
+              Ride cancelled
+            </Text>
+          </View>
+        </View>
+        <View style={styles.cancelledWrap}>
+          <View style={styles.cancelledIcon}>
+            <Ionicons name="close-circle" size={38} color="#b91c1c" />
+          </View>
+          <Text style={styles.cancelledTitle}>Ride cancelled</Text>
+          <Text style={styles.cancelledBody}>
+            {driverCancelled
+              ? 'Your driver cancelled this ride. You can book another ride right away.'
+              : 'This ride was cancelled and no longer blocks new bookings.'}
+          </Text>
+          <Pressable
+            onPress={() => {
+              notifyRideCancelled(ride.id);
+              router.replace('/(customer)/home');
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Book New Ride"
+            style={styles.newRideBtn}
+          >
+            <Ionicons name="car-sport" size={18} color="#ffffff" />
+            <Text style={styles.newRideBtnText}>Book New Ride</Text>
+          </Pressable>
+          <Text style={styles.cancelledHint}>
+            Cleared your active ride. Home is ready for a fresh booking.
+          </Text>
+        </View>
       </View>
     );
   }
@@ -635,5 +692,58 @@ const styles = StyleSheet.create({
   muted: {
     color: '#64748b',
     fontSize: 13,
+  },
+  cancelledWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+    gap: 10,
+  },
+  cancelledIcon: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fee2e2',
+    marginBottom: 4,
+  },
+  cancelledTitle: {
+    color: '#0f172a',
+    fontSize: 24,
+    fontWeight: '900',
+  },
+  cancelledBody: {
+    color: '#475569',
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  newRideBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#1f8a70',
+    borderRadius: 15,
+    paddingVertical: 15,
+    shadowColor: '#1f8a70',
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
+  },
+  newRideBtnText: {
+    color: '#ffffff',
+    fontSize: 15.5,
+    fontWeight: '900',
+  },
+  cancelledHint: {
+    color: '#64748b',
+    fontSize: 12,
+    textAlign: 'center',
   },
 });

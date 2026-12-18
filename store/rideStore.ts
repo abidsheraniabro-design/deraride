@@ -19,4 +19,5 @@ export type Ride = {
   accepted_at?: string | null;
   completed_at?: string | null;
   cancelled_at?: string | null;
+  cancel_reason?: string | null;
 };

@@ -16,6 +16,7 @@ import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
 import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
 import { placeText } from '@/lib/contact';
 import { cancelRide, releaseRide } from '@/lib/rideActions';
+import { notifyRideCancelled } from '@/lib/rideSession';
 import { supabase } from '@/lib/supabase';
 import { getCurrentLocation, watchLocation, type Coordinates } from '@/lib/location';
 import {
@@ -24,16 +25,32 @@ import {
   observeChannel,
   setDriverLive,
 } from '@/lib/realtime';
+import { playCarStartSound, startRideRequestAlert, stopRideRequestAlert } from '@/lib/soundEffects';
 import { useAuthStore } from '@/store/authStore';
+import { useSoundStore } from '@/store/soundStore';
 import type { Ride } from '@/store/rideStore';
 
-const HIDE_STORAGE_PREFIX = '@deraride/hidden-rides/';
-const MAX_STORED_HIDES = 200;
+const SKIP_STORAGE_PREFIX = '@deraride/skipped-rides/';
+const SKIP_SNOOZE_MS = 3 * 60 * 1000;
+const PENDING_RIDE_TTL_MS = 30 * 60 * 1000;
+const MAX_STORED_SNOOZES = 100;
 const FALLBACK_POLL_MS = 5000;
 
 function rideTime(ride: Ride) {
   const value = new Date(ride.created_at).getTime();
   return Number.isFinite(value) ? value : 0;
+}
+
+/** Only unassigned, still-pending, unexpired requests belong in the pool. */
+function isPendingRideLive(ride: Ride) {
+  if (ride.status !== 'pending' || ride.driver_id) return false;
+  const created = rideTime(ride);
+  if (!created) return false;
+  return Date.now() - created <= PENDING_RIDE_TTL_MS;
+}
+
+function pendingCutoffIso() {
+  return new Date(Date.now() - PENDING_RIDE_TTL_MS).toISOString();
 }
 
 /** Keep only the newest pending ride per customer, newest customers first. */
@@ -46,23 +63,39 @@ function latestPerCustomer(list: Ride[]): Ride[] {
   return [...newest.values()].sort((a, b) => rideTime(b) - rideTime(a));
 }
 
-async function loadStoredHiddenIds(userId: string): Promise<string[]> {
+type StoredSnooze = { id: string; until: number };
+
+async function loadStoredSnoozes(userId: string): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
   try {
-    const raw = await AsyncStorage.getItem(`${HIDE_STORAGE_PREFIX}${userId}`);
-    if (!raw) return [];
+    const raw = await AsyncStorage.getItem(`${SKIP_STORAGE_PREFIX}${userId}`);
+    if (!raw) return map;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    const entries = Array.isArray(parsed) ? parsed : [];
+    const now = Date.now();
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') continue;
+      const { id, until } = entry as Partial<StoredSnooze>;
+      if (typeof id === 'string' && typeof until === 'number' && until > now) {
+        map.set(id, until);
+      }
+    }
   } catch {
-    return [];
+    // Unreadable snooze state: start with no skipped requests.
   }
+  return map;
 }
 
-async function saveStoredHiddenIds(userId: string, ids: Set<string>) {
+async function saveStoredSnoozes(userId: string, snoozes: Map<string, number>) {
   try {
-    const list = Array.from(ids).slice(-MAX_STORED_HIDES);
-    await AsyncStorage.setItem(`${HIDE_STORAGE_PREFIX}${userId}`, JSON.stringify(list));
+    const now = Date.now();
+    const list: StoredSnooze[] = Array.from(snoozes.entries())
+      .filter(([, until]) => until > now)
+      .slice(-MAX_STORED_SNOOZES)
+      .map(([id, until]) => ({ id, until }));
+    await AsyncStorage.setItem(`${SKIP_STORAGE_PREFIX}${userId}`, JSON.stringify(list));
   } catch (error) {
-    devLog('[driver-dashboard] hidden rides save failed', error);
+    devLog('[driver-dashboard] skipped rides save failed', error);
   }
 }
 
@@ -80,7 +113,10 @@ export default function Dashboard() {
   const [updatingRide, setUpdatingRide] = useState(false);
   const [cancellingRide, setCancellingRide] = useState(false);
   const [savingFare, setSavingFare] = useState(false);
-  const { ride: activeRide, setRide: setActiveRide, refresh: refreshActiveRide } =
+  const [skippedIds, setSkippedIds] = useState<Set<string>>(() => new Set());
+  const [alertRideId, setAlertRideId] = useState<string | null>(null);
+  const requestSoundEnabled = useSoundStore(s => s.rideRequestSound);
+  const { ride: activeRide, setRide: setActiveRide, refresh: refreshActiveRide, markCancelled } =
     useDriverActiveRide(user?.id);
   const {
     status: realtimeStatus,
@@ -91,22 +127,29 @@ export default function Dashboard() {
   } = useRealtimeDebug();
   const seenRideIds = useRef(new Set<string>());
   const incomingRef = useRef<Ride | null>(null);
+  const ridesRef = useRef<Ride[]>([]);
   const latestByCustomer = useRef(new Map<string, Ride>());
   const realtimeSeq = useRef(0);
-  // Ride IDs this driver hid/skipped: stored locally in AsyncStorage and in the
-  // ride_hides table so the same request never pops up again for this driver.
-  const hiddenRef = useRef<Set<string>>(new Set());
+  // Hide/Skip is only a temporary popup/alert snooze (3 minutes). The request
+  // stays in the pending list with a "Skipped" badge and can still be accepted.
+  const snoozedUntilRef = useRef<Map<string, number>>(new Map());
   const latestCoordsRef = useRef<Coordinates | null>(null);
 
   const setIncoming = useCallback((ride: Ride | null) => {
     incomingRef.current = ride;
     setIncomingState(ride);
+    if (!ride) setAlertRideId(null);
+  }, []);
+
+  const clearIncoming = useCallback(() => {
+    incomingRef.current = null;
+    setIncomingState(null);
+    setAlertRideId(null);
   }, []);
 
   const applyPendingRide = useCallback(
     (ride: Ride, showPopup: boolean) => {
-      if (hiddenRef.current.has(ride.id)) return;
-      if (ride.status !== 'pending' || ride.driver_id) return;
+      if (!isPendingRideLive(ride)) return;
       realtimeSeq.current += 1;
       const existing = latestByCustomer.current.get(ride.customer_id);
       if (existing && existing.id !== ride.id && rideTime(existing) > rideTime(ride)) {
@@ -117,9 +160,12 @@ export default function Dashboard() {
         const rest = current.filter(
           item => item.id !== ride.id && item.customer_id !== ride.customer_id,
         );
-        return [ride, ...rest].sort((a, b) => rideTime(b) - rideTime(a));
+        const next = [ride, ...rest].sort((a, b) => rideTime(b) - rideTime(a));
+        ridesRef.current = next;
+        return next;
       });
 
+      const isSnoozed = (snoozedUntilRef.current.get(ride.id) ?? 0) > Date.now();
       const shown = incomingRef.current;
       if (shown?.id === ride.id) {
         setIncoming(ride);
@@ -128,16 +174,19 @@ export default function Dashboard() {
       if (shown && shown.customer_id === ride.customer_id) {
         // The popup's ride was replaced by a newer pending ride for the same customer.
         if (rideTime(ride) >= rideTime(shown)) {
+          if (isSnoozed) return;
           seenRideIds.current.add(ride.id);
           setIncoming(ride);
+          if (showPopup) setAlertRideId(ride.id);
         } else {
           setIncoming(null);
         }
         return;
       }
-      if (showPopup && !seenRideIds.current.has(ride.id)) {
+      if (showPopup && !isSnoozed && !seenRideIds.current.has(ride.id)) {
         seenRideIds.current.add(ride.id);
         setIncoming(ride);
+        setAlertRideId(ride.id);
       }
     },
     [setIncoming],
@@ -149,29 +198,34 @@ export default function Dashboard() {
       for (const [customerId, ride] of latestByCustomer.current) {
         if (ride.id === rideId) latestByCustomer.current.delete(customerId);
       }
-      setRides(current => current.filter(item => item.id !== rideId));
-      if (incomingRef.current?.id === rideId) setIncoming(null);
+      setRides(current => {
+        const next = current.filter(item => item.id !== rideId);
+        ridesRef.current = next;
+        return next;
+      });
+      if (incomingRef.current?.id === rideId) clearIncoming();
+      if (snoozedUntilRef.current.delete(rideId)) {
+        setSkippedIds(new Set(snoozedUntilRef.current.keys()));
+        if (user) void saveStoredSnoozes(user.id, snoozedUntilRef.current);
+      }
     },
-    [setIncoming],
+    [clearIncoming, user],
   );
 
-  /** Hide/skip one request for this driver only; the ride stays pending for others. */
+  /**
+   * Hide/Skip only dismisses the popup, stops the alert and snoozes re-alerts
+   * for this driver for 3 minutes. The ride stays in Pending Requests and can
+   * still be accepted or chatted from the online panel.
+   */
   const hideRide = useCallback(
     (ride: Ride) => {
       if (!user) return;
-      hiddenRef.current.add(ride.id);
-      void saveStoredHiddenIds(user.id, hiddenRef.current);
-      void supabase
-        .from('ride_hides')
-        .insert({ driver_id: user.id, ride_id: ride.id })
-        .then(({ error }) => {
-          if (error && error.code !== '23505') {
-            devLog('[driver-dashboard] ride_hides insert failed', error.message);
-          }
-        });
-      removePendingRide(ride.id);
+      snoozedUntilRef.current.set(ride.id, Date.now() + SKIP_SNOOZE_MS);
+      setSkippedIds(new Set(snoozedUntilRef.current.keys()));
+      void saveStoredSnoozes(user.id, snoozedUntilRef.current);
+      if (incomingRef.current?.id === ride.id) clearIncoming();
     },
-    [removePendingRide, user],
+    [clearIncoming, user],
   );
 
   useEffect(() => {
@@ -184,8 +238,7 @@ export default function Dashboard() {
       const [
         { data: profile, error: profileError },
         { data: pending, error: ridesError },
-        storedHidden,
-        { data: hideRows, error: hidesError },
+        storedSnoozes,
       ] = await Promise.all([
         supabase.from('driver_profiles').select('is_online').eq('user_id', user.id).maybeSingle(),
         supabase
@@ -193,28 +246,29 @@ export default function Dashboard() {
           .select('*')
           .eq('status', 'pending')
           .is('driver_id', null)
+          .gte('created_at', pendingCutoffIso())
           .order('created_at', { ascending: false }),
-        loadStoredHiddenIds(user.id),
-        supabase.from('ride_hides').select('ride_id').eq('driver_id', user.id),
+        loadStoredSnoozes(user.id),
       ]);
       if (!mounted) return;
       if (profileError) Alert.alert('Driver profile unavailable', profileError.message);
-      if (hidesError) {
-        // Table may not exist until migration 0006 is applied; local hides still work.
-        devLog('[driver-dashboard] ride_hides load failed', hidesError.message);
-      }
-      setOnline(Boolean(profile?.is_online));
       if (ridesError) Alert.alert('Requests unavailable', ridesError.message);
-      const mergedHidden = new Set<string>(storedHidden);
-      for (const row of (hideRows || []) as Array<{ ride_id?: string }>) {
-        if (row.ride_id) mergedHidden.add(row.ride_id);
-      }
-      hiddenRef.current = mergedHidden;
-      if (mergedHidden.size) void saveStoredHiddenIds(user.id, mergedHidden);
-      const visible = ((pending || []) as Ride[]).filter(ride => !mergedHidden.has(ride.id));
-      const latest = latestPerCustomer(visible);
+      setOnline(Boolean(profile?.is_online));
+
+      const now = Date.now();
+      snoozedUntilRef.current = new Map(
+        Array.from(storedSnoozes.entries()).filter(([, until]) => until > now),
+      );
+      setSkippedIds(new Set(snoozedUntilRef.current.keys()));
+
+      const valid = ((pending || []) as Ride[]).filter(isPendingRideLive);
+      const latest = latestPerCustomer(valid);
       latestByCustomer.current = new Map(latest.map(ride => [ride.customer_id, ride]));
+      ridesRef.current = latest;
       setRides(latest);
+      // Existing requests are shown in the list/panel; only requests arriving
+      // after this initial load auto-open the popup and ring the alert.
+      for (const ride of latest) seenRideIds.current.add(ride.id);
       setLoading(false);
     };
     void loadInitial();
@@ -233,13 +287,14 @@ export default function Dashboard() {
         .channel(`driver-pending-${user.id}`)
         .on(
           'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'rides', filter: 'status=eq.pending' },
+          { event: 'INSERT', schema: 'public', table: 'rides', filter: `status=eq.pending` },
           payload => {
             if (!mounted) return;
             logRealtimePayload(label, payload);
             markEvent(payload.eventType ?? 'INSERT');
             const ride = payload.new as Ride;
-            if (ride.status === 'pending') applyPendingRide(ride, true);
+            if (isPendingRideLive(ride)) applyPendingRide(ride, true);
+            else removePendingRide(ride.id);
           },
         )
         .on(
@@ -250,11 +305,11 @@ export default function Dashboard() {
             logRealtimePayload(label, payload);
             markEvent(payload.eventType ?? 'UPDATE');
             const ride = payload.new as Ride;
-            if (ride.status === 'pending') {
+            // Keep skipped requests in the list; only non-pending, assigned
+            // or expired rides leave the pool.
+            if (isPendingRideLive(ride)) {
               applyPendingRide(ride, false);
             } else {
-              // Accepted, cancelled or otherwise closed: dismiss the popup
-              // immediately if it is the ride currently being shown.
               removePendingRide(ride.id);
             }
           },
@@ -278,8 +333,8 @@ export default function Dashboard() {
 
     // RLS hides cancelled pending rides from other users, so realtime UPDATE
     // events may not be delivered when a customer cancels. A 5-second fallback
-    // fetch reconciles the list and dismisses a cancelled popup even without
-    // the event (and delivers new pending rides when Realtime is down).
+    // fetch reconciles the list, dismisses a cancelled popup and also detects
+    // genuinely new requests while Realtime is unavailable.
     const poll = setInterval(() => {
       const seqAtStart = realtimeSeq.current;
       void supabase
@@ -287,17 +342,48 @@ export default function Dashboard() {
         .select('*')
         .eq('status', 'pending')
         .is('driver_id', null)
+        .gte('created_at', pendingCutoffIso())
         .order('created_at', { ascending: false })
         .then(({ data, error }) => {
           if (!mounted || error || seqAtStart !== realtimeSeq.current) return;
-          const visible = ((data || []) as Ride[]).filter(
-            ride => !hiddenRef.current.has(ride.id),
-          );
-          const fresh = latestPerCustomer(visible);
+          const valid = ((data || []) as Ride[]).filter(isPendingRideLive);
+          const present = new Set(valid.map(ride => ride.id));
+          const now = Date.now();
+          let snoozeChanged = false;
+          for (const [id, until] of Array.from(snoozedUntilRef.current.entries())) {
+            if (!present.has(id)) {
+              snoozedUntilRef.current.delete(id);
+              snoozeChanged = true;
+            } else if (until <= now) {
+              snoozedUntilRef.current.delete(id);
+              seenRideIds.current.delete(id);
+              snoozeChanged = true;
+            }
+          }
+          if (snoozeChanged) {
+            setSkippedIds(new Set(snoozedUntilRef.current.keys()));
+            void saveStoredSnoozes(user.id, snoozedUntilRef.current);
+          }
+          const fresh = latestPerCustomer(valid);
           latestByCustomer.current = new Map(fresh.map(ride => [ride.customer_id, ride]));
+          ridesRef.current = fresh;
           setRides(fresh);
           const shown = incomingRef.current;
-          if (shown && !fresh.some(ride => ride.id === shown.id)) setIncoming(null);
+          if (shown && !fresh.some(ride => ride.id === shown.id)) clearIncoming();
+
+          // New pending request detected via polling (Realtime unavailable):
+          // popup + repeating alert still fire for online drivers.
+          const current = incomingRef.current;
+          const candidate = fresh.find(
+            ride =>
+              !seenRideIds.current.has(ride.id) &&
+              !((snoozedUntilRef.current.get(ride.id) ?? 0) > now),
+          );
+          if (candidate && (!current || candidate.id !== current.id)) {
+            seenRideIds.current.add(candidate.id);
+            setIncoming(candidate);
+            setAlertRideId(candidate.id);
+          }
         });
     }, FALLBACK_POLL_MS);
 
@@ -306,7 +392,61 @@ export default function Dashboard() {
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [user, applyPendingRide, removePendingRide, setIncoming, markEvent, setRealtimeStatus]);
+  }, [
+    user,
+    applyPendingRide,
+    removePendingRide,
+    clearIncoming,
+    setIncoming,
+    markEvent,
+    setRealtimeStatus,
+  ]);
+
+  // Snoozed Hide/Skip requests automatically become eligible to re-alert
+  // after 3 minutes if they are still pending, without leaving the list.
+  useEffect(() => {
+    if (!user) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const expired: Ride[] = [];
+      for (const [id, until] of Array.from(snoozedUntilRef.current.entries())) {
+        if (until <= now) {
+          snoozedUntilRef.current.delete(id);
+          seenRideIds.current.delete(id);
+          const ride = ridesRef.current.find(item => item.id === id);
+          if (ride) expired.push(ride);
+        }
+      }
+      if (!expired.length) return;
+      setSkippedIds(new Set(snoozedUntilRef.current.keys()));
+      void saveStoredSnoozes(user.id, snoozedUntilRef.current);
+      for (const ride of expired) {
+        if (isPendingRideLive(ride)) applyPendingRide(ride, true);
+      }
+    }, FALLBACK_POLL_MS);
+    return () => clearInterval(timer);
+  }, [applyPendingRide, user]);
+
+  // Loop the chime + vibration only for an auto-arrived pending request while
+  // online and the driver's "Ride request sound" setting is ON. Accept, Chat,
+  // Hide/Skip, manual dismissal, going offline or disabling the setting stops it.
+  const incomingRideId = incoming?.id ?? null;
+  const incomingRideStatus = incoming?.status ?? '';
+  useEffect(() => {
+    const shouldRing = Boolean(
+      online &&
+        requestSoundEnabled &&
+        incomingRideId &&
+        alertRideId === incomingRideId &&
+        incomingRideStatus === 'pending',
+    );
+    if (!shouldRing) {
+      stopRideRequestAlert();
+      return;
+    }
+    startRideRequestAlert();
+    return () => stopRideRequestAlert();
+  }, [online, requestSoundEnabled, incomingRideId, incomingRideStatus, alertRideId]);
 
   useEffect(() => {
     if (!user || !online) return;
@@ -343,10 +483,14 @@ export default function Dashboard() {
         if (!data) throw new Error('Complete driver onboarding before going online.');
         await setDriverLive(user.id, coords, true);
         setOnline(true);
+        // Short bundled car-start effect only after a successful Go Online.
+        void playCarStartSound();
       } else {
         const { error } = await supabase.from('driver_profiles').update({ is_online: false }).eq('user_id', user.id);
         if (error) throw error;
         await setDriverLive(user.id, { latitude: 0, longitude: 0 }, false);
+        setAlertRideId(null);
+        stopRideRequestAlert();
         setOnline(false);
       }
     } catch (error) {
@@ -362,7 +506,7 @@ export default function Dashboard() {
       .eq('id', ride.id).eq('status', 'pending').is('driver_id', null).select('id').maybeSingle();
     setAccepting(false);
     if (error) { Alert.alert('Could not accept ride', error.message); return; }
-    setIncoming(null);
+    clearIncoming();
     setPanelOpen(false);
     removePendingRide(ride.id);
     if (!data) {
@@ -374,7 +518,7 @@ export default function Dashboard() {
   }
 
   function chatRide(ride: Ride) {
-    setIncoming(null);
+    clearIncoming();
     setPanelOpen(false);
     router.push(`/(driver)/ride/${ride.id}/chat`);
   }
@@ -418,6 +562,7 @@ export default function Dashboard() {
       Alert.alert('Could not cancel ride', error);
       return;
     }
+    markCancelled(ride.id);
     setActiveRide(null);
     setPanelOpen(false);
   }
@@ -587,7 +732,15 @@ export default function Dashboard() {
               </Text>
             </View>
           </View>
-          <Pressable onPress={() => setIncoming(ride)} accessibilityRole="button" accessibilityLabel="View request" style={styles.viewRequestBtn}>
+          {skippedIds.has(ride.id) ? (
+            <View style={styles.skippedRow}>
+              <View style={styles.skippedBadge}>
+                <Ionicons name="eye-off-outline" size={11} color="#64748b" />
+                <Text style={styles.skippedBadgeText}>Skipped · snoozed 3 min</Text>
+              </View>
+            </View>
+          ) : null}
+          <Pressable onPress={() => { setIncoming(ride); setAlertRideId(null); }} accessibilityRole="button" accessibilityLabel="View request" style={styles.viewRequestBtn}>
             <Text style={styles.viewRequestText}>View request</Text>
           </Pressable>
         </View>;
@@ -637,6 +790,7 @@ export default function Dashboard() {
       online={online}
       activeRide={activeRide}
       pendingRides={rides}
+      skippedRideIds={skippedIds}
       driverCoords={driverCoords}
       accepting={accepting}
       updating={updatingRide}
@@ -664,7 +818,7 @@ export default function Dashboard() {
       onAccept={ride => void acceptRide(ride)}
       onChat={chatRide}
       onHide={hideRide}
-      onDismiss={() => setIncoming(null)}
+      onDismiss={clearIncoming}
     />
   </View>;
 }
@@ -901,6 +1055,25 @@ const styles = StyleSheet.create({
     color: '#334155',
     fontSize: 12,
     fontWeight: '600',
+  },
+  skippedRow: {
+    flexDirection: 'row',
+  },
+  skippedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#f1f5f9',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#cbd5e1',
+    borderRadius: 9,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  skippedBadgeText: {
+    color: '#64748b',
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   viewRequestBtn: {
     backgroundColor: '#1f8a70',

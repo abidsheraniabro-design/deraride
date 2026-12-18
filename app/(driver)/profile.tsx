@@ -2,6 +2,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
+import { DriverSoundSettings } from '@/components/DriverSoundSettings';
 import { RealtimeDebugSettings } from '@/components/RealtimeDebugSettings';
 import { UpdateSection } from '@/components/UpdateSection';
 import { signOut } from '@/lib/auth';
@@ -50,6 +51,8 @@ export default function DriverProfile() {
         </Text>
         <DriverScoreBadge driverId={profile?.id ?? null} showReviews />
       </View>
+
+      <DriverSoundSettings />
 
       <Pressable
         onPress={() => router.push('/(driver)/dashboard')}

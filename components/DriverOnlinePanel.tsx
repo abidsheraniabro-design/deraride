@@ -41,6 +41,7 @@ type Props = {
   online: boolean;
   activeRide: Ride | null;
   pendingRides: Ride[];
+  skippedRideIds: ReadonlySet<string>;
   driverCoords: Coordinates | null;
   accepting: boolean;
   updating: boolean;
@@ -79,6 +80,7 @@ export function DriverOnlinePanel({
   online,
   activeRide,
   pendingRides,
+  skippedRideIds,
   driverCoords,
   accepting,
   updating,
@@ -442,7 +444,7 @@ export function DriverOnlinePanel({
             ) : null}
 
             <Text style={styles.sectionTitle}>
-              Nearby pending requests ({pendingRides.length})
+              Nearby Pending Ride Requests ({pendingRides.length})
             </Text>
             {pendingRides.length === 0 ? (
               <Text style={styles.muted}>
@@ -461,8 +463,12 @@ export function DriverOnlinePanel({
                   : null;
                 const outOfRange =
                   pickupDistance !== null && pickupDistance > MAX_RIDER_DISTANCE_KM;
+                const skipped = skippedRideIds.has(ride.id);
                 return (
-                  <View key={ride.id} style={styles.requestCard}>
+                  <View
+                    key={ride.id}
+                    style={[styles.requestCard, skipped && styles.requestCardSkipped]}
+                  >
                     <View style={styles.requestHeader}>
                       <View style={styles.requestNameRow}>
                         <View style={styles.smallAvatar}>
@@ -479,12 +485,20 @@ export function DriverOnlinePanel({
                           ) : null}
                         </View>
                       </View>
-                      {outOfRange ? (
-                        <View style={styles.rangeBadge}>
-                          <Ionicons name="warning-outline" size={11} color="#b45309" />
-                          <Text style={styles.rangeBadgeText}>Out of range</Text>
-                        </View>
-                      ) : null}
+                      <View style={styles.requestBadges}>
+                        {skipped ? (
+                          <View style={styles.skippedBadge}>
+                            <Ionicons name="eye-off-outline" size={11} color="#64748b" />
+                            <Text style={styles.skippedBadgeText}>Skipped</Text>
+                          </View>
+                        ) : null}
+                        {outOfRange ? (
+                          <View style={styles.rangeBadge}>
+                            <Ionicons name="warning-outline" size={11} color="#b45309" />
+                            <Text style={styles.rangeBadgeText}>Out of range</Text>
+                          </View>
+                        ) : null}
+                      </View>
                     </View>
 
                     <Text style={styles.requestPlace}>
@@ -529,11 +543,11 @@ export function DriverOnlinePanel({
                       <Pressable
                         onPress={() => onHide(ride)}
                         accessibilityRole="button"
-                        accessibilityLabel="Hide this request"
+                        accessibilityLabel="Hide or skip this request for 3 minutes"
                         style={[styles.smallBtn, styles.hideBtn]}
                       >
                         <Ionicons name="eye-off-outline" size={14} color="#b91c1c" />
-                        <Text style={styles.hideBtnText}>Hide</Text>
+                        <Text style={styles.hideBtnText}>{skipped ? 'Snoozed' : 'Hide'}</Text>
                       </Pressable>
                     </View>
                   </View>
@@ -541,7 +555,8 @@ export function DriverOnlinePanel({
               })
             )}
             <Text style={styles.footerHint}>
-              Hide / Skip only hides a request for you; other drivers still see it.
+              Hide / Skip dismisses the popup and snoozes alerts for 3 minutes only. The request
+              stays listed here so you can still Accept or Chat.
             </Text>
           </ScrollView>
         </View>
@@ -841,11 +856,39 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
     elevation: 2,
   },
+  requestCardSkipped: {
+    borderColor: '#cbd5e1',
+    backgroundColor: '#f8fafc',
+  },
   requestHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+  },
+  requestBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 4,
+    flexShrink: 1,
+  },
+  skippedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#e2e8f0',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#cbd5e1',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 9,
+  },
+  skippedBadgeText: {
+    color: '#475569',
+    fontSize: 10.5,
+    fontWeight: '800',
   },
   requestNameRow: {
     flex: 1,

@@ -13,7 +13,7 @@ import {
   View,
   findNodeHandle,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,7 +29,8 @@ import { useCustomerActiveRide } from '@/hooks/useCustomerActiveRide';
 import { isValidPakistaniMobile, placeText } from '@/lib/contact';
 import { reverseGeocodeDetails } from '@/lib/geocoding';
 import { getCurrentLocation, type Coordinates } from '@/lib/location';
-import { ACTIVE_RIDE_STATUSES } from '@/lib/rideActions';
+import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
+import { subscribeRideCancelled } from '@/lib/rideSession';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
@@ -51,6 +52,7 @@ export default function Home() {
   const [routing, setRouting] = useState(false);
   const [booking, setBooking] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+  const [bookingNotice, setBookingNotice] = useState('');
   const mounted = useRef(true);
   const routeSeq = useRef(0);
   const tapSeq = useRef(0);
@@ -64,6 +66,42 @@ export default function Home() {
     cancel: cancelActiveRide,
     refresh: refreshActiveRide,
   } = useCustomerActiveRide(user?.id);
+
+  // Re-check active rides whenever Home regains focus (for example after a
+  // cancellation on another screen) and reset booking UI on every cancellation.
+  useFocusEffect(
+    useCallback(() => {
+      void refreshActiveRide();
+    }, [refreshActiveRide]),
+  );
+
+  useEffect(
+    () =>
+      subscribeRideCancelled(() => {
+        if (!mounted.current) return;
+        setBooking(false);
+        setCooldown(0);
+        setBookingNotice('Ride cancelled. You can book a new ride now.');
+        void refreshActiveRide();
+      }),
+    [refreshActiveRide],
+  );
+
+  const cancelFromHome = useCallback(
+    async (rideId?: string) => {
+      const error = await cancelActiveRide(rideId);
+      if (error) return error;
+      if (mounted.current) {
+        setBooking(false);
+        setCooldown(0);
+        setBookingNotice('Ride cancelled. You can book a new ride now.');
+      }
+      await refreshActiveRide();
+      router.replace('/(customer)/home');
+      return null;
+    },
+    [cancelActiveRide, refreshActiveRide],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -105,9 +143,8 @@ export default function Home() {
           style: 'destructive',
           onPress: () => {
             void (async () => {
-              const error = await cancelActiveRide(targetId ?? undefined);
+              const error = await cancelFromHome(targetId ?? undefined);
               if (error) Alert.alert('Could not cancel ride', error);
-              else void refreshActiveRide();
             })();
           },
         },
@@ -247,10 +284,12 @@ export default function Home() {
       return;
     }
     setBooking(true);
+    setBookingNotice('');
+    let booked = false;
     try {
       // book_ride enforces one pending ride per customer atomically and
       // returns the created ride (as an object or a single-row array).
-      const { data, error } = await supabase.rpc('book_ride', {
+      const bookingArgs = {
         p_pickup_lat: pickup.coords.latitude,
         p_pickup_lng: pickup.coords.longitude,
         p_pickup_address: pickup.address,
@@ -262,11 +301,49 @@ export default function Home() {
         p_distance_km: distanceKm,
         p_fare: null,
         p_fare_negotiable: true,
-      });
+      };
+      const placeBooking = () => supabase.rpc('book_ride', bookingArgs);
+      let { data, error } = await placeBooking();
       if (!mounted.current) return;
+
       if (error) {
         const flat = `${error.code || ''} ${error.message || ''}`;
-        const duplicate = /one_pending_ride_per_customer|duplicate key|already have a pending ride|already have an active ride/i.test(flat);
+        const duplicate =
+          /one_pending_ride_per_customer|duplicate key|already have a pending ride|already have an active ride/i.test(
+            flat,
+          );
+        // Migration 0010 replaces a stale pending ride inside book_ride. For
+        // projects that have not applied it yet, cancel the stale pending row
+        // and retry once so a cancelled/stuck request can never block booking.
+        if (duplicate) {
+          const { data: existing } = await supabase
+            .from('rides')
+            .select('id,status')
+            .eq('customer_id', user.id)
+            .in('status', ACTIVE_RIDE_STATUSES)
+            .order('created_at', { ascending: false })
+            .limit(1);
+          if (!mounted.current) return;
+          const stale = existing?.[0] as { id?: string; status?: string } | undefined;
+          if (stale?.id && stale.status === 'pending') {
+            const cancelResult = await cancelRide(stale.id, 'customer_cancelled');
+            if (!mounted.current) return;
+            if (!cancelResult.error) {
+              const retry = await placeBooking();
+              if (!mounted.current) return;
+              data = retry.data;
+              error = retry.error;
+            }
+          }
+        }
+      }
+
+      if (error) {
+        const flat = `${error.code || ''} ${error.message || ''}`;
+        const duplicate =
+          /one_pending_ride_per_customer|duplicate key|already have a pending ride|already have an active ride/i.test(
+            flat,
+          );
         const missingMigration = /could not find the function|PGRST202|schema cache/i.test(flat);
         if (duplicate) {
           const { data: existing } = await supabase
@@ -284,17 +361,19 @@ export default function Home() {
         Alert.alert(
           'Booking failed',
           missingMigration
-            ? 'The database is missing the updated book_ride function. Run supabase/migrations/0007_live_location_ratings.sql in the Supabase SQL editor, then try again.'
+            ? 'The database is missing the updated book_ride function. Run supabase/migrations/0007_live_location_ratings.sql and supabase/migrations/0010_booking_resilience.sql in the Supabase SQL editor, then try again.'
             : error.message,
         );
         return;
       }
+
       const ride = Array.isArray(data) ? data[0] : data;
       const rideId = ride && typeof ride === 'object' ? (ride as { id?: string }).id : undefined;
       if (!rideId) {
         Alert.alert('Booking failed', 'No ride was returned. Please try again.');
         return;
       }
+      booked = true;
       router.push(`/(customer)/ride/${rideId}`);
     } catch (error) {
       if (mounted.current) {
@@ -303,7 +382,7 @@ export default function Home() {
     } finally {
       if (mounted.current) {
         setBooking(false);
-        setCooldown(BOOK_COOLDOWN_SECONDS);
+        setCooldown(booked ? BOOK_COOLDOWN_SECONDS : 0);
       }
     }
   }
@@ -373,7 +452,7 @@ export default function Home() {
             driver={activeDriver}
             cancelling={cancellingRide}
             onOpen={() => router.push(`/(customer)/ride/${activeRide.id}`)}
-            onCancel={cancelActiveRide}
+            onCancel={() => cancelFromHome(activeRide.id)}
           />
         ) : null}
 
@@ -403,6 +482,13 @@ export default function Home() {
               </Pressable>
             </View>
           )}
+
+          {bookingNotice ? (
+            <View style={styles.noticeBox}>
+              <Ionicons name="checkmark-circle-outline" size={17} color="#1f8a70" />
+              <Text style={styles.noticeText}>{bookingNotice}</Text>
+            </View>
+          ) : null}
 
           <LocationPicker
             label="Pickup"
@@ -622,6 +708,23 @@ const styles = StyleSheet.create({
   profileBannerBtnText: {
     color: '#ffffff',
     fontSize: 12,
+    fontWeight: '700',
+  },
+  noticeBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: '#ecfdf5',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#6ee7b7',
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+  },
+  noticeText: {
+    flex: 1,
+    color: '#0f766e',
+    fontSize: 12.5,
     fontWeight: '700',
   },
   errorBox: {

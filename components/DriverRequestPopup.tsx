@@ -271,7 +271,7 @@ export function DriverRequestPopup({
               )}
               {!online && (
                 <Text style={styles.offlineNote}>
-                  You are offline. Go online to accept this ride — you can still chat or hide it.
+                  You are offline. Go online to accept this ride — you can still chat or skip it for now.
                 </Text>
               )}
 
@@ -308,7 +308,7 @@ export function DriverRequestPopup({
                 <Pressable
                   onPress={() => onHide(ride)}
                   accessibilityRole="button"
-                  accessibilityLabel="Hide this request"
+                  accessibilityLabel="Hide or skip this request for 3 minutes"
                   style={[styles.secondaryBtn, styles.hideBtn]}
                 >
                   <Ionicons name="eye-off-outline" size={16} color="#b91c1c" />
@@ -316,7 +316,8 @@ export function DriverRequestPopup({
                 </Pressable>
               </View>
               <Text style={styles.hideHint}>
-                Hide / Skip only hides this request for you — other drivers can still see it.
+                Hide / Skip dismisses this popup and snoozes alerts for 3 minutes only. The request
+                stays in Nearby Pending Ride Requests so you can still Accept or Chat.
               </Text>
             </ScrollView>
           </View>

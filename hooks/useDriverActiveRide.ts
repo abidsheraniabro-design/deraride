@@ -2,6 +2,7 @@ import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
+import { notifyRideCancelled, subscribeRideCancelled } from '@/lib/rideSession';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
 
@@ -80,5 +81,16 @@ export function useDriverActiveRide(userId?: string) {
     };
   }, [userId, load]);
 
-  return { ride, setRide, refresh: load };
+  // Driver ride screen or dashboard cancellation clears the active ride on
+  // every mounted driver surface immediately.
+  useEffect(
+    () =>
+      subscribeRideCancelled(cancelledId => {
+        setRide(previous => (!previous || previous.id === cancelledId ? null : previous));
+        if (userId) void load();
+      }),
+    [load, userId],
+  );
+
+  return { ride, setRide, refresh: load, markCancelled: notifyRideCancelled };
 }

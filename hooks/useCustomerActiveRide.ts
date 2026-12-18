@@ -3,6 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
+import {
+  isRideRecentlyCancelled,
+  notifyRideCancelled,
+  subscribeRideCancelled,
+} from '@/lib/rideSession';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
 
@@ -49,7 +54,7 @@ export function useCustomerActiveRide(userId?: string) {
       devLog('[customer-active-ride] load failed', error.message);
       return;
     }
-    const rows = (data || []) as Ride[];
+    const rows = ((data || []) as Ride[]).filter(row => !isRideRecentlyCancelled(row.id));
     setRide(rows[0] ?? null);
   }, [userId]);
 
@@ -78,6 +83,10 @@ export function useCustomerActiveRide(userId?: string) {
             if (!active) return;
             logRealtimePayload(label, payload);
             const row = payload.new as Ride;
+            if (isRideRecentlyCancelled(row.id)) {
+              setRide(prev => (prev && prev.id === row.id ? null : prev));
+              return;
+            }
             if (ACTIVE_RIDE_STATUSES.includes(row.status)) {
               setRide(row);
             } else {
@@ -92,6 +101,7 @@ export function useCustomerActiveRide(userId?: string) {
             if (!active) return;
             logRealtimePayload(label, payload);
             const row = payload.new as Ride;
+            if (isRideRecentlyCancelled(row.id)) return;
             if (ACTIVE_RIDE_STATUSES.includes(row.status)) setRide(row);
           },
         );
@@ -111,6 +121,18 @@ export function useCustomerActiveRide(userId?: string) {
       if (channel) void supabase.removeChannel(channel);
     };
   }, [userId, load]);
+
+  // A cancellation anywhere on this device clears the floating card and local
+  // active-ride cache immediately, even before the next poll/Realtime event.
+  useEffect(
+    () =>
+      subscribeRideCancelled(cancelledId => {
+        setRide(previous => (!previous || previous.id === cancelledId ? null : previous));
+        setCancelling(false);
+        if (userId) void load();
+      }),
+    [load, userId],
+  );
 
   // Load the assigned driver's display name + car details for the card.
   const driverId = ride?.driver_id ?? null;
@@ -154,12 +176,14 @@ export function useCustomerActiveRide(userId?: string) {
       if (mountedRef.current) {
         setCancelling(false);
         if (!error) {
-          setRide(prev => (!prev || prev.id === targetId ? null : prev));
+          setRide(previous => (!previous || previous.id === targetId ? null : previous));
+          notifyRideCancelled(targetId);
+          void load();
         }
       }
       return error;
     },
-    [ride, cancelling],
+    [ride, cancelling, load],
   );
 
   return { ride, driver, cancelling, cancel, refresh: load };

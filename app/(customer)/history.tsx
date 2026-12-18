@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { RideCard } from '@/components/RideCard';
 import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
+import { notifyRideCancelled } from '@/lib/rideSession';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 import type { Ride } from '@/store/rideStore';
@@ -66,6 +67,7 @@ export default function History() {
                 Alert.alert('Could not cancel ride', error);
                 return;
               }
+              notifyRideCancelled(ride.id);
               setRides(current =>
                 current.map(item =>
                   item.id === ride.id
@@ -77,6 +79,9 @@ export default function History() {
                     : item,
                 ),
               );
+              // Return to Home with the active card dismissed, cache cleared and
+              // booking cooldown reset so a new request can be placed right away.
+              router.replace('/(customer)/home');
             })();
           },
         },

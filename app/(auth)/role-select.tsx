@@ -267,7 +267,7 @@ export default function RoleSelect() {
 
           <View style={styles.footer}>
             <Text style={styles.footerName}>Developed by Abid Sherani</Text>
-            <Text style={styles.footerVersion}>Dera Ride v1.0.17</Text>
+            <Text style={styles.footerVersion}>Dera Ride v1.0.18</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

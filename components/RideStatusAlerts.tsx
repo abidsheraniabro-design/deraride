@@ -6,6 +6,7 @@ import { router, usePathname } from 'expo-router';
 import { RatingModal } from './RatingModal';
 import { notifyLocal } from '@/lib/notify';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
+import { isRideRecentlyCancelled } from '@/lib/rideSession';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 
@@ -131,6 +132,13 @@ export function RideStatusAlerts() {
       }
       if (previous.status === ride.status) return;
       currentRef.current = { id: ride.id, status: ride.status };
+      if (ride.status === 'cancelled') {
+        // Self-initiated cancellations already reset Home/History; the open
+        // customer ride screen renders its own dedicated "Ride cancelled" state.
+        const onRideScreen =
+          pathnameRef.current.includes('/ride/') && !pathnameRef.current.endsWith('/chat');
+        if (isRideRecentlyCancelled(ride.id) || onRideScreen) return;
+      }
       void announce(ride);
     },
     [announce],

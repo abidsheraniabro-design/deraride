@@ -2,7 +2,7 @@
   "expo": {
     "name": "Dera Ride",
     "slug": "dera-ride",
-    "version": "1.0.17",
+    "version": "1.0.18",
     "icon": "./assets/images/icon.png",
     "orientation": "portrait",
     "scheme": "deraride",
@@ -46,7 +46,7 @@
     ],
     "android": {
       "package": "com.deraride.app",
-      "versionCode": 17,
+      "versionCode": 18,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
@@ -60,7 +60,8 @@
         "INTERNET",
         "POST_NOTIFICATIONS",
         "RECORD_AUDIO",
-        "REQUEST_INSTALL_PACKAGES"
+        "REQUEST_INSTALL_PACKAGES",
+        "VIBRATE"
       ]
     },
     "ios": {
