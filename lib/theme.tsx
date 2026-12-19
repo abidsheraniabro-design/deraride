@@ -92,7 +92,7 @@ const frost: ThemeDefinition = {
     primary: '#1F8A70',
     accent: '#2DD4BF',
     border: 'rgba(31, 138, 112, 0.16)',
-    bubbleOwn: '#1F8A70',
+    bubbleOwn: '#1A7F68',
     bubbleOther: '#FFFFFF',
     overlay: 'rgba(15, 23, 42, 0.55)',
     inputBg: '#FFFFFF',

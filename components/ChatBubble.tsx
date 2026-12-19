@@ -101,6 +101,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       fontVariant: ['tabular-nums'],
     },
     mineTime: {
-      color: 'rgba(255, 255, 255, 0.86)',
+      color: 'rgba(255, 255, 255, 0.95)',
     },
   });

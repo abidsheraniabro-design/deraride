@@ -86,7 +86,7 @@ export function VoiceBubble({
   // Own bubbles use a dark tinted fill in every theme, so white ink and
   // translucent white controls stay readable across all four palettes.
   const ink = mine ? '#FFFFFF' : colors.primary;
-  const muted = mine ? 'rgba(255, 255, 255, 0.86)' : colors.textMuted;
+  const muted = mine ? 'rgba(255, 255, 255, 0.95)' : colors.textMuted;
 
   return (
     <View
