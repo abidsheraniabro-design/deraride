@@ -56,9 +56,9 @@ export function UpdateSection() {
     setResult(next);
     setChecking(false);
     if (next.updateAvailable && next.latest) {
-      // Opens the same modal used by the automatic check, even if the user
-      // previously tapped "Later" for this version.
-      showUpdatePrompt(next.latest);
+      // Opens the same modal used by the automatic check and bypasses any
+      // persisted "Later" choice for this version.
+      showUpdatePrompt(next.latest, { ignoreSkipped: true });
     }
   }, [checking]);
 

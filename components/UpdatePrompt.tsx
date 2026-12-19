@@ -15,16 +15,25 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/lib/theme';
 import {
   checkForUpdate,
-  downloadUpdateApk,
+  cleanupCachedUpdateApks,
   getCurrentVersion,
+  getSkippedUpdateVersion,
   installUpdateApk,
   onUpdatePrompt,
   openInstallPermissionSettings,
+  prepareLatestUpdate,
   releaseNotesExcerpt,
+  setSkippedUpdateVersion,
+  shouldPromptForUpdate,
+  type UpdatePromptOptions,
   type UpdateRelease,
 } from '@/lib/updater';
 
-type Phase = 'idle' | 'downloading' | 'installing' | 'opened' | 'error';
+type Phase = 'idle' | 'downloading' | 'verifying' | 'installing' | 'opened' | 'error';
+
+function isBusyPhase(phase: Phase): boolean {
+  return phase === 'downloading' || phase === 'verifying' || phase === 'installing';
+}
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -37,8 +46,10 @@ function mb(bytes: number): string {
 
 /**
  * Root-level in-app updater prompt. Checks GitHub Releases on app launch and
- * whenever the app returns to the foreground (cached for 1 hour), then offers
- * to download and hand the APK to Android's package installer.
+ * whenever the app returns to the foreground (cached for 1 hour), offers only
+ * the single highest-semver release, remembers "Later" per version and
+ * re-verifies the latest release immediately before opening Android's package
+ * installer.
  */
 export function UpdatePrompt() {
   const { colors } = useTheme();
@@ -50,28 +61,68 @@ export function UpdatePrompt() {
   const [error, setError] = useState('');
 
   const releaseRef = useRef<UpdateRelease | null>(null);
+  const phaseRef = useRef<Phase>('idle');
+  const skippedVersionRef = useRef<string | null>(null);
   const dismissedTagRef = useRef<string | null>(null);
-  const downloadedRef = useRef<{ tag: string; uri: string } | null>(null);
+  const downloadedRef = useRef<{ version: string; uri: string } | null>(null);
+  const startInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
   releaseRef.current = release;
 
-  const offer = useCallback((next: UpdateRelease) => {
-    if (Platform.OS !== 'android' || !next?.apkUrl) return;
-    if (dismissedTagRef.current === next.tag) return;
-    const current = releaseRef.current;
-    if (current?.tag === next.tag && current.apkUrl === next.apkUrl) return;
-    if (downloadedRef.current?.tag !== next.tag) downloadedRef.current = null;
-    setRelease(next);
-    setPhase('idle');
-    setError('');
-    setProgress(null);
-    setDownloadedBytes(0);
+  const updatePhase = useCallback((next: Phase) => {
+    phaseRef.current = next;
+    setPhase(next);
   }, []);
 
+  const offer = useCallback(
+    (next: UpdateRelease, options?: UpdatePromptOptions) => {
+      if (Platform.OS !== 'android' || !next?.apkUrl) return;
+      if (isBusyPhase(phaseRef.current) || startInFlightRef.current) return;
+      if (dismissedTagRef.current === next.tag) return;
+      if (
+        !options?.ignoreSkipped &&
+        !shouldPromptForUpdate(next.version, skippedVersionRef.current)
+      ) {
+        return;
+      }
+      const current = releaseRef.current;
+      if (current && current.version === next.version && current.apkUrl === next.apkUrl) {
+        return;
+      }
+      if (downloadedRef.current && downloadedRef.current.version !== next.version) {
+        downloadedRef.current = null;
+        void cleanupCachedUpdateApks(null);
+      }
+      releaseRef.current = next;
+      setRelease(next);
+      updatePhase('idle');
+      setError('');
+      setProgress(null);
+      setDownloadedBytes(0);
+    },
+    [updatePhase],
+  );
+
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
+    mountedRef.current = true;
+    if (Platform.OS !== 'android') {
+      return () => {
+        mountedRef.current = false;
+      };
+    }
     let mounted = true;
 
+    // Load the persisted "Later" version before any automatic check can offer
+    // a release, so a skipped version never flashes back on startup.
+    const skippedReady = getSkippedUpdateVersion()
+      .then(value => {
+        if (mounted) skippedVersionRef.current = value;
+      })
+      .catch(error => devLog('[updater] skipped version read failed', errorMessage(error)));
+
     const runCheck = async () => {
+      await skippedReady;
+      if (!mounted) return;
       const result = await checkForUpdate();
       if (!mounted) return;
       if (result.updateAvailable && result.latest) offer(result.latest);
@@ -83,53 +134,94 @@ export function UpdatePrompt() {
       if (state === 'active') void runCheck();
     });
 
-    // Manual "Check for Updates" bypasses "Later" and opens the modal.
-    const unsubscribe = onUpdatePrompt(next => {
-      dismissedTagRef.current = null;
-      offer(next);
+    // Manual "Check for Updates" bypasses "Later" and opens the modal for the
+    // current highest-semver release.
+    const unsubscribe = onUpdatePrompt((next, options) => {
+      void skippedReady.then(() => {
+        if (!mounted) return;
+        dismissedTagRef.current = null;
+        offer(next, options);
+      });
     });
 
     return () => {
       mounted = false;
+      mountedRef.current = false;
       appState.remove();
       unsubscribe();
     };
   }, [offer]);
 
   const dismiss = useCallback(() => {
-    if (phase === 'downloading' || phase === 'installing') return;
-    if (releaseRef.current) dismissedTagRef.current = releaseRef.current.tag;
+    if (startInFlightRef.current || isBusyPhase(phaseRef.current)) return;
+    const currentRelease = releaseRef.current;
+    const currentPhase = phaseRef.current;
+    if (currentRelease) {
+      dismissedTagRef.current = currentRelease.tag;
+      if (currentPhase === 'idle') {
+        // "Later" persists only for this exact version; newer versions will
+        // prompt again automatically.
+        skippedVersionRef.current = currentRelease.version;
+        void setSkippedUpdateVersion(currentRelease.version);
+      }
+    }
+    releaseRef.current = null;
     setRelease(null);
-    setPhase('idle');
+    updatePhase('idle');
     setError('');
-  }, [phase]);
+    setProgress(null);
+    setDownloadedBytes(0);
+  }, [updatePhase]);
 
   const startUpdate = useCallback(async () => {
     const target = releaseRef.current;
-    if (!target) return;
+    if (!target || startInFlightRef.current) return;
+    startInFlightRef.current = true;
     setError('');
     try {
-      let apkUri = downloadedRef.current?.tag === target.tag ? downloadedRef.current.uri : null;
-      if (!apkUri) {
-        setPhase('downloading');
-        setProgress(0);
-        setDownloadedBytes(0);
-        apkUri = await downloadUpdateApk(target, update => {
+      updatePhase('verifying');
+      const prepared = await prepareLatestUpdate(target, {
+        resumeApk: downloadedRef.current,
+        onDownloadStart: () => {
+          updatePhase('downloading');
+          setProgress(0);
+          setDownloadedBytes(0);
+        },
+        onProgress: update => {
           setProgress(update.percent);
           setDownloadedBytes(update.bytesWritten);
-        });
-        downloadedRef.current = { tag: target.tag, uri: apkUri };
-      }
-      setPhase('installing');
-      await installUpdateApk(apkUri);
-      setPhase('opened');
+        },
+        onVerifying: () => {
+          updatePhase('verifying');
+        },
+        onReleaseChange: next => {
+          downloadedRef.current = null;
+          releaseRef.current = next;
+          if (mountedRef.current) {
+            setRelease(next);
+            setError('');
+            setProgress(0);
+            setDownloadedBytes(0);
+          }
+        },
+      });
+      downloadedRef.current = { version: prepared.release.version, uri: prepared.apkUri };
+      releaseRef.current = prepared.release;
+      if (mountedRef.current) setRelease(prepared.release);
+      updatePhase('installing');
+      await installUpdateApk(prepared.apkUri);
+      updatePhase('opened');
     } catch (caught) {
       const message = errorMessage(caught);
       devLog('[updater] update flow failed', message);
-      setError(message);
-      setPhase('error');
+      if (mountedRef.current) {
+        setError(message);
+        updatePhase('error');
+      }
+    } finally {
+      startInFlightRef.current = false;
     }
-  }, []);
+  }, [updatePhase]);
 
   const openSettings = useCallback(async () => {
     try {
@@ -138,14 +230,14 @@ export function UpdatePrompt() {
       const message = errorMessage(caught);
       devLog('[updater] could not open settings', message);
       setError(`Could not open Android settings: ${message}`);
-      setPhase('error');
+      updatePhase('error');
     }
-  }, []);
+  }, [updatePhase]);
 
   if (Platform.OS !== 'android' || !release) return null;
 
   const currentVersion = getCurrentVersion();
-  const busy = phase === 'downloading' || phase === 'installing';
+  const busy = isBusyPhase(phase);
   const notes = releaseNotesExcerpt(release.notes);
   const downloadedLabel = progress !== null ? `${progress}%` : mb(downloadedBytes);
 
@@ -182,11 +274,22 @@ export function UpdatePrompt() {
                 />
               </View>
               <Text style={styles.progressText}>
-                Downloading update… {downloadedLabel}
+                Downloading v{release.version}… {downloadedLabel}
                 {progress === null ? '' : ` (${mb(downloadedBytes)})`}
               </Text>
               <Text style={styles.hint}>
                 Keep the app open until the download finishes.
+              </Text>
+            </View>
+          )}
+
+          {phase === 'verifying' && (
+            <View style={styles.statusRow}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={styles.statusText}>
+                {progress === 100 || downloadedRef.current
+                  ? 'Verifying the latest GitHub release…'
+                  : 'Checking the latest GitHub release…'}
               </Text>
             </View>
           )}
