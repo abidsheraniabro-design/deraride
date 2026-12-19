@@ -144,8 +144,11 @@ jobs:
 
           EOF
           NOTES_BODY=$(cat "$NOTES")
-          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.id' 2>/dev/null || true)
-          if [ -n "$RELEASE_ID" ]; then
+          # `gh api` prints the 404 JSON body to stdout, so `|| true` around it
+          # would make a missing release look like a non-empty release ID.
+          # Use `gh release view` and require a numeric databaseId instead.
+          RELEASE_ID=$(gh release view "$TAG" --json databaseId --jq '.databaseId' 2>/dev/null || true)
+          if [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
               -f name="Dera Ride $TAG" \
               -f body="$NOTES_BODY" \
