@@ -244,7 +244,7 @@ export default function Onboarding() {
     >
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 30, gap: 10 }}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + 20, paddingBottom: insets.bottom + 30, gap: 10 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         onScrollBeginDrag={Keyboard.dismiss}

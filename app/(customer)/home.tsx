@@ -606,33 +606,9 @@ export default function Home() {
             paddingHorizontal: 16,
           }}
         >
-          <View style={styles.heroRow}>
-            <View style={styles.heroTitleWrap}>
-              <Text style={styles.heroKicker}>DERA RIDE · CUSTOMER</Text>
-              <Text style={styles.heroTitle}>Book a ride</Text>
-            </View>
-            <View style={styles.topLinks}>
-              <Pressable
-                onPress={() => router.push('/(customer)/history')}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel="Ride history"
-                style={styles.heroLinkBtn}
-              >
-                <Ionicons name="time-outline" size={14} color="#ccfbf1" />
-                <Text style={styles.heroLinkText}>History</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => router.push('/(customer)/profile')}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel="Profile"
-                style={styles.heroLinkBtn}
-              >
-                <Ionicons name="person-outline" size={14} color="#ccfbf1" />
-                <Text style={styles.heroLinkText}>Profile</Text>
-              </Pressable>
-            </View>
+          <View style={styles.heroTitleWrap}>
+            <Text style={styles.heroKicker}>DERA RIDE · CUSTOMER</Text>
+            <Text style={styles.heroTitle}>Book a ride</Text>
           </View>
         </ScenicHero>
 
@@ -831,12 +807,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       flex: 1,
       backgroundColor: c.background,
     },
-    heroRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      gap: 10,
-    },
     heroTitleWrap: {
       flex: 1,
       minWidth: 0,
@@ -853,22 +823,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       fontWeight: '900',
       letterSpacing: -0.5,
       marginTop: 2,
-    },
-    heroLinkBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      backgroundColor: 'rgba(255, 255, 255, 0.14)',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: 'rgba(94, 234, 212, 0.42)',
-      borderRadius: 14,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
-    },
-    heroLinkText: {
-      color: '#F0FDFA',
-      fontWeight: '800',
-      fontSize: 12,
     },
     mapBox: {
       height: '29%',
@@ -905,10 +859,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       paddingHorizontal: 14,
       paddingTop: 14,
       gap: 12,
-    },
-    topLinks: {
-      flexDirection: 'row',
-      gap: 8,
     },
     link: {
       color: c.primary,

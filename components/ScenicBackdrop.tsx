@@ -42,15 +42,15 @@ export function ScenicHero({
 }) {
   const { colors } = useTheme();
   return (
-    <View style={[styles.hero, { backgroundColor: colors.primary }, style]}>
-      <ImageBackground source={HILLS} resizeMode="cover" style={styles.fill}>
+    <View style={[styles.hero, { backgroundColor: colors.primary }]}>
+      <ImageBackground source={HILLS} resizeMode="cover" style={styles.heroFill}>
         <LinearGradient
           colors={[...colors.heroGradient] as [string, string, string]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
         />
-        {children}
+        <View style={style}>{children}</View>
       </ImageBackground>
     </View>
   );
@@ -59,6 +59,9 @@ export function ScenicHero({
 const styles = StyleSheet.create({
   fill: {
     flex: 1,
+    width: '100%',
+  },
+  heroFill: {
     width: '100%',
   },
   hero: {

@@ -631,31 +631,9 @@ export default function Dashboard() {
         paddingHorizontal: 16,
       }}
     >
-      <View style={styles.heroRow}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={styles.heroKicker}>DERA RIDE · DRIVER</Text>
-          <Text style={styles.heroTitle}>Driver dashboard</Text>
-        </View>
-        <View style={styles.heroLinks}>
-          <Pressable
-            onPress={() => router.push('/(driver)/earnings')}
-            accessibilityRole="button"
-            accessibilityLabel="Earnings"
-            style={styles.heroLinkBtn}
-          >
-            <Ionicons name="wallet-outline" size={14} color="#ccfbf1" />
-            <Text style={styles.heroLinkText}>Earnings</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => router.push('/(driver)/profile')}
-            accessibilityRole="button"
-            accessibilityLabel="Profile"
-            style={styles.heroLinkBtn}
-          >
-            <Ionicons name="person-outline" size={14} color="#ccfbf1" />
-            <Text style={styles.heroLinkText}>Profile</Text>
-          </Pressable>
-        </View>
+      <View style={styles.heroTitleWrap}>
+        <Text style={styles.heroKicker}>DERA RIDE · DRIVER</Text>
+        <Text style={styles.heroTitle}>Driver dashboard</Text>
       </View>
     </ScenicHero>
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: aboveTabOffset + 96 }]}>
@@ -845,11 +823,9 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       paddingTop: 16,
       gap: 14,
     },
-    heroRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 8,
+    heroTitleWrap: {
+      flex: 1,
+      minWidth: 0,
     },
     heroKicker: {
       color: '#99F6E4',
@@ -863,26 +839,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       fontWeight: '900',
       letterSpacing: -0.5,
       marginTop: 2,
-    },
-    heroLinks: {
-      flexDirection: 'row',
-      gap: 6,
-    },
-    heroLinkBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      backgroundColor: 'rgba(255, 255, 255, 0.14)',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: 'rgba(94, 234, 212, 0.42)',
-      borderRadius: 14,
-      paddingHorizontal: 8,
-      paddingVertical: 7,
-    },
-    heroLinkText: {
-      color: '#F0FDFA',
-      fontWeight: '800',
-      fontSize: 11.5,
     },
     statusCard: {
       backgroundColor: c.card,

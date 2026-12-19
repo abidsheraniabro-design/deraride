@@ -13,6 +13,7 @@ import {
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScenicBackdrop } from '@/components/ScenicBackdrop';
 import { describeError, getAuthRedirect, signInWithGoogle } from '@/lib/auth';
 import { useTheme } from '@/lib/theme';
@@ -21,6 +22,7 @@ import { useAuthStore } from '@/store/authStore';
 export default function Login() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -55,7 +57,10 @@ export default function Login() {
     <ScenicBackdrop>
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[
+          styles.scroll,
+          { paddingTop: insets.top + 26, paddingBottom: insets.bottom + 24 },
+        ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -129,7 +134,7 @@ export default function Login() {
 
         <View style={styles.footer}>
           <Text style={styles.footerName}>Developed by Abid Sherani</Text>
-          <Text style={styles.footerVersion}>v1.0.20</Text>
+          <Text style={styles.footerVersion}>v1.0.21</Text>
         </View>
       </ScrollView>
     </ScenicBackdrop>
@@ -145,8 +150,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       flexGrow: 1,
       justifyContent: 'center',
       paddingHorizontal: 20,
-      paddingTop: 36,
-      paddingBottom: 24,
     },
     card: {
       alignItems: 'center',

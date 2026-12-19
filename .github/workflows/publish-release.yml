@@ -7,7 +7,7 @@ on:
         description: Build run ID that produced deraride-release-apk
         required: true
       tag:
-        description: Release tag (for example v1.0.20)
+        description: Release tag (for example v1.0.21)
         required: true
       target_sha:
         description: Full commit SHA the release tag should point to (defaults to the dispatched ref)
@@ -78,9 +78,15 @@ jobs:
           if [ -z "$TARGET" ]; then TARGET=$(git rev-parse HEAD); fi
           NOTES=$(mktemp)
           cat > "$NOTES" <<'EOF'
-          Dera Ride v1.0.20 — DB-authoritative role/driver-setup routing + single highest-semver in-app updater
+          Dera Ride v1.0.21 — clean mountain hero chrome, safe-area polish + v1.0.20 routing/updater fixes
 
-          In-app updater fixes (v1.0.20 build):
+          Top-of-screen / safe-area cleanup (v1.0.21):
+          - Removed the stray rounded translucent shortcut pills at the top of Customer Home (History/Profile) and Driver Dashboard (Earnings/Profile). The hero is now just the kicker + title over the scenic mountain backdrop; Profile/Settings tab and hub cards still reach History, Drivers near you, Earnings and Driver dashboard.
+          - ScenicHero paints the mountain photo + theme gradient behind the entire header including the status-bar safe area, with content padding applied inside the hero. Customer Home, Driver Dashboard, customer Drivers discovery and driver Customers discovery each use a single `useSafeAreaInsets().top` value (`insets.top + 10`) — no duplicate status-bar spacer, double padding or overlay covering content.
+          - Login and Driver Setup scroll content now uses `useSafeAreaInsets()` for top/bottom padding instead of fixed offsets, matching Role Selection and the ride/chat screens under edge-to-edge status bars.
+          - Versions: 1.0.21 / versionCode 21 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes. Existing themes, floating notched bottom nav, discovery, demand pins, chat/voice, sounds, live location, DB-authoritative routing and the highest-semver in-app updater are unchanged.
+
+          Included from v1.0.20 — In-app updater fixes:
           - Fetches the GitHub releases list (`/releases?per_page=100`) instead of relying only on `releases/latest`, filters out drafts and prereleases, strictly parses `vMAJOR.MINOR.PATCH` tags and selects the single highest semver release.
           - Compares the installed version with semver rules (1.0.10 > 1.0.9) and shows exactly ONE update modal for the highest release; intermediate versions are never prompted.
           - Persists the version the user chose "Later" for in AsyncStorage (`updater_skipped_version`, e.g. `1.0.20`). Automatic launch/foreground checks suppress that version until a newer semver appears; manually tapping Profile -> About Dera Ride -> Check for Updates bypasses the skip and opens the modal.
@@ -89,7 +95,7 @@ jobs:
           - Profile/About `Check for Updates` still shows installed version, latest semver GitHub version, last-check time/status and the manual check button.
           - `publish-release.yml` computes the highest semver release tag and passes `make_latest: "true"` only for the newest tag (`make_latest: "false"` for older tags), so GitHub's Latest pointer always follows the highest semver release.
 
-          Profile & role persistence routing:
+          Included from v1.0.20 — Profile & role persistence routing:
           - On startup/session restore, fresh Google sign-in, auth callback and profile refreshes, `store/authStore.ts` checks Supabase for the signed-in UUID before navigating: `profiles` (`role`, name/phone/avatar) and the `driver_profiles` row (car model/year/color/plate/photo).
           - `profiles.role = 'driver'` + a complete `driver_profiles` row -> Driver Dashboard (Role Selection and Driver Setup skipped).
           - `profiles.role = 'driver'` + missing/incomplete `driver_profiles` row -> Driver Setup only.
@@ -129,11 +135,11 @@ jobs:
           - Contrast is tuned for light and dark palettes; keyboard-safe/responsive layouts, realtime/polling fallbacks, chat/voice, live location, sounds, updater, RPCs and gated logs are preserved.
 
           Notes:
-          - This refreshed v1.0.20 build carries both the role-routing fix and the highest-semver updater fix; existing saved roles and driver_profiles rows are untouched.
+          - This v1.0.21 build keeps the v1.0.20 role-routing and highest-semver updater fixes; existing saved roles and driver_profiles rows are untouched. No new SQL migration is needed for v1.0.21.
           - Run `supabase/migrations/0012_role_setup_routing.sql` in the Supabase SQL editor so brand-new Google accounts start with `profiles.role = NULL` and see Role Selection. Until applied, a brand-new account created by the old trigger defaults to `customer` and goes to Customer Home.
           - Run `supabase/migrations/0011_customer_presence.sql` to enable customer demand pins (the toggle shows a clear migration hint until applied).
-          - Versions: 1.0.20 / versionCode 20 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes.
-          - Verified with `tsc --noEmit`, a production `expo export` bundle check, and CI release APK checks (versionName 1.0.20 / versionCode 20, permanent keystore signer, highest-semver updater + skip + pre-install verification strings, DB-first routing strings, discovery/demand/themes/Profile & Settings strings, permissions including VIBRATE).
+          - Versions: 1.0.21 / versionCode 21 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes.
+          - Verified with `tsc --noEmit`, a production `expo export` bundle check, and CI release APK checks (versionName 1.0.21 / versionCode 21, permanent keystore signer, highest-semver updater + skip + pre-install verification strings, DB-first routing strings, discovery/demand/themes/Profile & Settings strings, clean hero titles, permissions including VIBRATE).
           - Built with the permanent release keystore (SHA-256 B0:A4:24:E4:CA:0C:D1:1C:87:BE:CC:9A:5D:2A:4C:46:06:1A:F3:FF:AE:A3:66:D4:19:9F:A8:67:DB:61:82:24), so existing v1.0.19 users update in place via the in-app updater or Profile -> About Dera Ride -> Check for Updates.
 
           EOF
