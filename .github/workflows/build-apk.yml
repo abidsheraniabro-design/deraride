@@ -252,16 +252,19 @@ jobs:
           grep -qF "Driver dashboard" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the clean Driver Dashboard hero title"; exit 1; }
           grep -qF "Your role could not be saved" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the DB-verified role save guard"; exit 1; }
 
-          PERMISSIONS=$("$AAPT2" dump permissions "$APK")
-          echo "$PERMISSIONS" | grep -qF "android.permission.INTERNET" || { echo "::error::Release APK does not declare android.permission.INTERNET"; exit 1; }
-          echo "$PERMISSIONS" | grep -qF "android.permission.CAMERA" || { echo "::error::Release APK does not declare android.permission.CAMERA"; exit 1; }
-          echo "$PERMISSIONS" | grep -qF "android.permission.REQUEST_INSTALL_PACKAGES" || { echo "::error::Release APK does not declare android.permission.REQUEST_INSTALL_PACKAGES"; exit 1; }
-          echo "$PERMISSIONS" | grep -qF "android.permission.VIBRATE" || { echo "::error::Release APK does not declare android.permission.VIBRATE"; exit 1; }
+          # Write aapt2 output to files and grep the files directly. Piping a large
+          # variable into `grep -q` can trigger SIGPIPE under `set -o pipefail` when
+          # grep exits early on a match, falsely failing the verification step.
+          "$AAPT2" dump permissions "$APK" > "$RUNNER_TEMP/android-permissions.txt"
+          grep -qF "android.permission.INTERNET" "$RUNNER_TEMP/android-permissions.txt" || { echo "::error::Release APK does not declare android.permission.INTERNET"; exit 1; }
+          grep -qF "android.permission.CAMERA" "$RUNNER_TEMP/android-permissions.txt" || { echo "::error::Release APK does not declare android.permission.CAMERA"; exit 1; }
+          grep -qF "android.permission.REQUEST_INSTALL_PACKAGES" "$RUNNER_TEMP/android-permissions.txt" || { echo "::error::Release APK does not declare android.permission.REQUEST_INSTALL_PACKAGES"; exit 1; }
+          grep -qF "android.permission.VIBRATE" "$RUNNER_TEMP/android-permissions.txt" || { echo "::error::Release APK does not declare android.permission.VIBRATE"; exit 1; }
 
-          MANIFEST=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$APK")
-          echo "$MANIFEST" | grep -qF "windowSoftInputMode" || { echo "::error::Manifest has no windowSoftInputMode"; exit 1; }
-          echo "$MANIFEST" | grep -qF "0x00000010" || { echo "::error::Manifest does not use adjustResize (0x10)"; exit 1; }
-          echo "$MANIFEST" | grep -qE 'scheme.*="deraride"' || { echo "::error::Manifest has no deraride deep-link scheme"; exit 1; }
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > "$RUNNER_TEMP/android-manifest.txt"
+          grep -qF "windowSoftInputMode" "$RUNNER_TEMP/android-manifest.txt" || { echo "::error::Manifest has no windowSoftInputMode"; exit 1; }
+          grep -qF "0x00000010" "$RUNNER_TEMP/android-manifest.txt" || { echo "::error::Manifest does not use adjustResize (0x10)"; exit 1; }
+          grep -qE 'scheme.*="deraride"' "$RUNNER_TEMP/android-manifest.txt" || { echo "::error::Manifest has no deraride deep-link scheme"; exit 1; }
 
           echo "APK verified: versionName=$VERSION_NAME versionCode=$VERSION_CODE size=$APK_MB MB, bundle has Supabase URL+anon key, OSRM, Nominatim, book_ride/cancel_ride/release_ride RPCs, chat+voice, contact header, driver request popup, cancelled ride/Book New Ride state, Nearby Pending Ride Requests + Skipped badge, Ride request sound setting with bundled new-ride/car-start sounds, live location, ride alerts, rating modal, driver scoreboard, OAuth exchange, in-app updater (GitHub releases list -> single highest semver, persisted Later skip, pre-install latest re-verify, fixed deraride-update.apk + cache cleanup, installer intent + Check for Updates), gated Realtime diagnostics, v1.0.21 clean Customer Home/Driver Dashboard hero (no top shortcut pills, scenic hero under status bar, single safe-area inset; login/driver-setup safe-area padding) with v1.0.20 DB-authoritative role/driver_setup routing (profiles.role + driver_profiles completeness, no AsyncStorage override), notched bottom tabs/Drivers+Customers discovery/opt-in customer_presence demand/Profile & Settings/4 persisted themes (Frost Mountain, Midnight Drive, Emerald Valley, Royal Dusk), attribution, INTERNET+CAMERA+REQUEST_INSTALL_PACKAGES+VIBRATE permissions, adjustResize, deraride scheme"
       - uses: actions/upload-artifact@v4
