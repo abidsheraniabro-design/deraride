@@ -17,6 +17,7 @@ import { MapView } from '@/components/MapView';
 import { RatingModal } from '@/components/RatingModal';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideContactCard } from '@/components/RideContactCard';
+import { RideSafetyActions } from '@/components/RideSafetyActions';
 import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
@@ -25,6 +26,11 @@ import { useRideLiveLocation } from '@/lib/rideLive';
 import { cancelRide } from '@/lib/rideActions';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { notifyRideCancelled } from '@/lib/rideSession';
+import {
+  EMPTY_DRIVER_SUMMARY,
+  fetchRideDriverSummary,
+  type RideDriverSummary,
+} from '@/lib/rideShare';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
@@ -50,7 +56,7 @@ export default function CustomerRide() {
   const [ride, setRide] = useState<Ride>();
   const [cancelling, setCancelling] = useState(false);
   const [ratingOpen, setRatingOpen] = useState(false);
-  const [driverName, setDriverName] = useState('');
+  const [driverSummary, setDriverSummary] = useState<RideDriverSummary>(EMPTY_DRIVER_SUMMARY);
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
   const lastStatus = useRef<string | null>(null);
@@ -138,22 +144,19 @@ export default function CustomerRide() {
 
   useEffect(() => {
     if (!ride?.driver_id) {
-      setDriverName('');
+      setDriverSummary(EMPTY_DRIVER_SUMMARY);
       return;
     }
     let mounted = true;
-    void supabase
-      .from('profiles')
-      .select('full_name')
-      .eq('id', ride.driver_id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (mounted) setDriverName(data?.full_name?.trim() || '');
-      });
+    void fetchRideDriverSummary(ride.driver_id).then(summary => {
+      if (mounted) setDriverSummary(summary);
+    });
     return () => {
       mounted = false;
     };
   }, [ride?.driver_id]);
+
+  const driverName = driverSummary.name;
 
   const isActive = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
   const live = useRideLiveLocation({
@@ -405,12 +408,16 @@ export default function CustomerRide() {
             {isActive && routeInfo ? (
               <Text style={styles.etaText}>
                 {ride.status === 'in_progress'
-                  ? `About ${routeInfo.minutes} min to drop · ${routeInfo.km.toFixed(1)} km`
-                  : `About ${routeInfo.minutes} min to pickup · ${routeInfo.km.toFixed(1)} km`}
+                  ? `Driver ~${routeInfo.minutes} min to drop · ${routeInfo.km.toFixed(1)} km`
+                  : `Driver ~${routeInfo.km.toFixed(1)} km away · ~${routeInfo.minutes} min to pickup`}
               </Text>
             ) : null}
           </View>
         </View>
+
+        {['pending', 'accepted', 'arrived', 'in_progress'].includes(ride.status) ? (
+          <RideSafetyActions ride={ride} driver={driverSummary} statusLabel={statusText} />
+        ) : null}
 
         <View style={styles.placeBox}>
           <View style={styles.placeRow}>

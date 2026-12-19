@@ -11,6 +11,7 @@ import { BottomTabBar, useAboveTabBarOffset } from '@/components/BottomTabBar';
 import { DriverOnlinePanel } from '@/components/DriverOnlinePanel';
 import { DriverRequestPopup } from '@/components/DriverRequestPopup';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
+import { DriverEarningsSummary } from '@/components/DriverEarningsSummary';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { ScenicHero } from '@/components/ScenicBackdrop';
 import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
@@ -690,6 +691,7 @@ export default function Dashboard() {
         lastEventType={lastEventType}
       />
       <DriverScoreBadge driverId={user.id} />
+      <DriverEarningsSummary driverId={user.id} refreshKey={activeRide ? 1 : 2} />
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Incoming ride requests</Text>
         <View style={styles.countChip}>

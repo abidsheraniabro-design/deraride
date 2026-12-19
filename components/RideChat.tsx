@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -110,10 +111,32 @@ function uuidV4() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; title?: string }) {
+const QUICK_REPLIES: Record<'customer' | 'driver', string[]> = {
+  customer: [
+    'Main 2 min me pohanch raha hoon',
+    'Aap kahan hain?',
+    'Fare PKR ___ theek hai?',
+  ],
+  driver: [
+    'Main aa raha hoon',
+    'Main 2 min me pohanch raha hoon',
+    'Aap kahan hain?',
+  ],
+};
+
+export function RideChat({
+  rideId,
+  title = 'Ride chat',
+  role,
+}: {
+  rideId: string;
+  title?: string;
+  role: 'customer' | 'driver';
+}) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const user = useAuthStore(s => s.session?.user);
+  const quickReplies = QUICK_REPLIES[role];
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
@@ -619,18 +642,63 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
 
         <View
           style={{
-            flexDirection: 'row',
-            alignItems: 'flex-end',
-            gap: 8,
-            paddingHorizontal: 10,
-            paddingTop: 8,
-            paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 8),
             borderTopWidth: StyleSheet.hairlineWidth,
             borderTopColor: colors.border,
             backgroundColor: colors.card,
           }}
         >
-          {recording ? (
+          {!recording ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{
+                paddingHorizontal: 10,
+                paddingTop: 8,
+                gap: 6,
+              }}
+              accessibilityLabel="Quick replies"
+            >
+              {quickReplies.map(reply => (
+                <Pressable
+                  key={reply}
+                  onPress={() => setText(reply)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Quick reply: ${reply}`}
+                  style={{
+                    paddingHorizontal: 11,
+                    paddingVertical: 7,
+                    borderRadius: 16,
+                    backgroundColor: colors.primarySoft,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: colors.border,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: colors.primary,
+                      fontSize: 12.5,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {reply}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : null}
+
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'flex-end',
+              gap: 8,
+              paddingHorizontal: 10,
+              paddingTop: 8,
+              paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 8),
+            }}
+          >
+            {recording ? (
             <>
               <View
                 style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.danger, marginBottom: 16 }}
@@ -747,6 +815,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
               )}
             </>
           )}
+          </View>
         </View>
       </KeyboardAvoidingView>
     </View>

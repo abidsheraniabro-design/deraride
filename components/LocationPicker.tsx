@@ -12,9 +12,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { CITY_PRESETS, type CityPreset } from '@/lib/cities';
 import { cityFromAddress, searchPlaces } from '@/lib/geocoding';
 import type { Coordinates } from '@/lib/location';
+import type { SavedPlace } from '@/lib/savedPlaces';
 import { useTheme } from '@/lib/theme';
 
-export type PlaceSource = 'gps' | 'preset' | 'search' | 'map' | 'typed';
+export type PlaceSource = 'gps' | 'preset' | 'search' | 'map' | 'typed' | 'saved' | 'repeat';
 
 export type PlaceValue = {
   address: string;
@@ -45,6 +46,10 @@ type Props = {
   noCoordsHint: string;
   /** Lets a parent ScrollView scroll the focused input just above the keyboard. */
   onInputFocus?: (input: TextInput | null) => void;
+  /** Per-user Home/Work/custom shortcuts. Tapping one fills this field with address + pin. */
+  savedPlaces?: SavedPlace[];
+  /** Shows a "Save place" action when this field has a pinned place. */
+  onSavePlace?: (place: PlaceValue) => void;
 };
 
 /**
@@ -63,6 +68,8 @@ export function LocationPicker({
   placeholder,
   noCoordsHint,
   onInputFocus,
+  savedPlaces,
+  onSavePlace,
 }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -154,6 +161,19 @@ export function LocationPicker({
     });
   }
 
+  function chooseSaved(saved: SavedPlace) {
+    stopSearch();
+    setFocused(false);
+    Keyboard.dismiss();
+    setQuery(saved.address);
+    onChange({
+      address: saved.address,
+      city: saved.city,
+      coords: { latitude: saved.coords.latitude, longitude: saved.coords.longitude },
+      source: 'saved',
+    });
+  }
+
   function chooseOther() {
     stopSearch();
     setQuery('');
@@ -230,7 +250,40 @@ export function LocationPicker({
             {mapActive ? 'Tap map now' : 'Pick on map'}
           </Text>
         </Pressable>
+        {onSavePlace && value.address.trim() && value.coords ? (
+          <Pressable
+            onPress={() => onSavePlace(value)}
+            accessibilityRole="button"
+            accessibilityLabel={`Save ${label.toLowerCase()} as a saved place`}
+            style={styles.actionBtn}
+          >
+            <Ionicons name="bookmark-outline" size={14} color={colors.primary} />
+            <Text style={styles.actionText}>Save place</Text>
+          </Pressable>
+        ) : null}
       </View>
+
+      {savedPlaces && savedPlaces.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.chipsRow}
+        >
+          {savedPlaces.map(saved => (
+            <Pressable
+              key={saved.id}
+              onPress={() => chooseSaved(saved)}
+              accessibilityRole="button"
+              accessibilityLabel={`${label}: saved place ${saved.label}`}
+              style={[styles.chip, styles.savedChip]}
+            >
+              <Ionicons name="bookmark-outline" size={12} color={colors.primary} />
+              <Text style={styles.chipText}>{saved.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
 
       <ScrollView
         horizontal
@@ -354,6 +407,7 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
     },
     actionsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: 8,
     },
     actionBtn: {
@@ -389,6 +443,13 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       borderRadius: 12,
       backgroundColor: c.surface,
       borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    savedChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: c.primarySoft,
       borderColor: c.border,
     },
     chipActive: {

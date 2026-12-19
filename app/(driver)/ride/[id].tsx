@@ -21,14 +21,21 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { MapView } from '@/components/MapView';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideContactCard } from '@/components/RideContactCard';
+import { RideSafetyActions } from '@/components/RideSafetyActions';
 import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
+import { openMapsNavigation } from '@/lib/navigation';
 import { cancelRide, releaseRide } from '@/lib/rideActions';
 import { useRideLiveLocation } from '@/lib/rideLive';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { notifyRideCancelled } from '@/lib/rideSession';
+import {
+  EMPTY_DRIVER_SUMMARY,
+  fetchRideDriverSummary,
+  type RideDriverSummary,
+} from '@/lib/rideShare';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
@@ -63,6 +70,7 @@ export default function DriverRide() {
   const [savingFare, setSavingFare] = useState(false);
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
+  const [driverSummary, setDriverSummary] = useState<RideDriverSummary>(EMPTY_DRIVER_SUMMARY);
   const routeKey = useRef('');
   const {
     status: realtimeStatus,
@@ -171,6 +179,21 @@ export default function DriverRide() {
     active: isActive,
   });
 
+  useEffect(() => {
+    const driverId = ride?.driver_id ?? user?.id;
+    if (!driverId) {
+      setDriverSummary(EMPTY_DRIVER_SUMMARY);
+      return;
+    }
+    let mounted = true;
+    void fetchRideDriverSummary(driverId).then(summary => {
+      if (mounted) setDriverSummary(summary);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [ride?.driver_id, user?.id]);
+
   const pickup: Coordinates | null = ride
     ? { latitude: ride.pickup_lat, longitude: ride.pickup_lng }
     : null;
@@ -219,6 +242,27 @@ export default function DriverRide() {
         setRouteInfo({ km, minutes: Math.max(1, Math.round(km / 0.45)) });
       });
   }, [ride, pickup, drop, live.driver]);
+
+  async function navigateTo(target: 'pickup' | 'drop') {
+    if (!ride) return;
+    const coords = target === 'pickup' ? pickup : drop;
+    if (!coords) {
+      Alert.alert('No map pin', `This ride has no map pin for the ${target}.`);
+      return;
+    }
+    const label =
+      target === 'pickup'
+        ? placeText(ride.pickup_city, ride.pickup_address) || 'Pickup'
+        : placeText(ride.drop_city, ride.drop_address) || 'Drop';
+    try {
+      await openMapsNavigation(coords, label);
+    } catch {
+      Alert.alert(
+        'Could not open maps',
+        `Open your maps app manually for ${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}.`,
+      );
+    }
+  }
 
   async function saveAgreedFare() {
     if (!user || !ride || savingFare) return;
@@ -479,8 +523,8 @@ export default function DriverRide() {
             {isActive && routeInfo ? (
               <Text style={styles.etaText}>
                 {ride.status === 'in_progress'
-                  ? `About ${routeInfo.minutes} min to drop · ${routeInfo.km.toFixed(1)} km`
-                  : `About ${routeInfo.minutes} min to pickup · ${routeInfo.km.toFixed(1)} km`}
+                  ? `To drop: ~${routeInfo.minutes} min · ${routeInfo.km.toFixed(1)} km`
+                  : `To pickup: ~${routeInfo.minutes} min · ${routeInfo.km.toFixed(1)} km`}
               </Text>
             ) : null}
           </View>
@@ -507,6 +551,41 @@ export default function DriverRide() {
             </View>
           </View>
         </View>
+
+        {isActive ? (
+          <RideSafetyActions ride={ride} driver={driverSummary} statusLabel={statusText} />
+        ) : null}
+
+        {isActive && (pickup || drop) ? (
+          <View style={styles.navigateRow}>
+            {pickup ? (
+              <Pressable
+                onPress={() => void navigateTo('pickup')}
+                accessibilityRole="button"
+                accessibilityLabel="Navigate to pickup"
+                style={styles.navigateBtn}
+              >
+                <Ionicons name="navigate-outline" size={15} color={colors.primary} />
+                <Text numberOfLines={1} style={styles.navigateText}>
+                  Navigate · Pickup
+                </Text>
+              </Pressable>
+            ) : null}
+            {drop ? (
+              <Pressable
+                onPress={() => void navigateTo('drop')}
+                accessibilityRole="button"
+                accessibilityLabel="Navigate to drop"
+                style={styles.navigateBtn}
+              >
+                <Ionicons name="navigate-outline" size={15} color={colors.primary} />
+                <Text numberOfLines={1} style={styles.navigateText}>
+                  Navigate · Drop
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
 
         <Text style={styles.fareText}>
           {ride.agreed_fare !== null && ride.agreed_fare !== undefined
@@ -720,6 +799,29 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       color: c.text,
       fontSize: 17,
       fontWeight: '800',
+    },
+    navigateRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    navigateBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+      paddingHorizontal: 6,
+      paddingVertical: 10,
+      borderRadius: 11,
+      backgroundColor: c.primarySoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    navigateText: {
+      color: c.primary,
+      fontSize: 12,
+      fontWeight: '800',
+      flexShrink: 1,
     },
     fareHint: {
       color: c.textMuted,

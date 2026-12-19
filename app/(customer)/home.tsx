@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
 import { CustomerActiveRideCard } from '@/components/CustomerActiveRideCard';
 import { MapView } from '@/components/MapView';
+import { SavePlaceModal } from '@/components/SavePlaceModal';
 import { ScenicHero } from '@/components/ScenicBackdrop';
 import {
   EMPTY_PLACE,
@@ -40,6 +41,15 @@ import { getCurrentLocation, type Coordinates } from '@/lib/location';
 import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
 import { subscribeRideCancelled } from '@/lib/rideSession';
 import { routeBetween } from '@/lib/routing';
+import {
+  consumeRepeatRide,
+  fetchLastCustomerRide,
+  loadSavedPlaces,
+  rideToRepeatDraft,
+  saveSavedPlace,
+  type RepeatRideDraft,
+  type SavedPlace,
+} from '@/lib/savedPlaces';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
@@ -73,7 +83,14 @@ export default function Home() {
   const [presenceEnabled, setPresenceEnabled] = useState(false);
   const [presenceBusy, setPresenceBusy] = useState(false);
   const [presenceNote, setPresenceNote] = useState('');
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
+  const [saveTarget, setSaveTarget] = useState<{
+    kind: 'pickup' | 'drop';
+    place: PlaceValue;
+  } | null>(null);
+  const [repeatBusy, setRepeatBusy] = useState(false);
   const mounted = useRef(true);
+  const pickupTouchedRef = useRef(false);
   const routeSeq = useRef(0);
   const tapSeq = useRef(0);
   const scrollRef = useRef<ScrollView>(null);
@@ -92,13 +109,62 @@ export default function Home() {
     refresh: refreshActiveRide,
   } = useCustomerActiveRide(user?.id);
 
+  const applyRepeatDraft = useCallback((draft: RepeatRideDraft) => {
+    pickupTouchedRef.current = true;
+    setPickup(
+      draft.pickup.address || draft.pickup.coords
+        ? {
+            address: draft.pickup.address,
+            city: draft.pickup.city,
+            coords: draft.pickup.coords,
+            source: 'repeat',
+          }
+        : EMPTY_PLACE,
+    );
+    setDrop(
+      draft.drop.address || draft.drop.coords
+        ? {
+            address: draft.drop.address,
+            city: draft.drop.city,
+            coords: draft.drop.coords,
+            source: 'repeat',
+          }
+        : EMPTY_PLACE,
+    );
+    setMapTarget('drop');
+  }, []);
+
   // Re-check active rides whenever Home regains focus (for example after a
   // cancellation on another screen) and reset booking UI on every cancellation.
   useFocusEffect(
     useCallback(() => {
       void refreshActiveRide();
-    }, [refreshActiveRide]),
+      if (!user?.id) return;
+      let active = true;
+      void consumeRepeatRide(user.id).then(draft => {
+        if (!active || !draft) return;
+        applyRepeatDraft(draft);
+        setBookingNotice('Last ride loaded. Adjust pickup or drop if needed.');
+      });
+      return () => {
+        active = false;
+      };
+    }, [applyRepeatDraft, refreshActiveRide, user?.id]),
   );
+
+  useEffect(() => {
+    if (!user?.id) {
+      setSavedPlaces([]);
+      return;
+    }
+    let active = true;
+    void loadSavedPlaces(user.id).then(list => {
+      if (active) setSavedPlaces(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   useEffect(
     () =>
@@ -183,7 +249,7 @@ export default function Home() {
     return () => clearTimeout(timer);
   }, [cooldown]);
 
-  const loadPickupFromGps = useCallback(async () => {
+  const loadPickupFromGps = useCallback(async (force = false) => {
     setGpsBusy(true);
     setLocationError('');
     try {
@@ -198,10 +264,11 @@ export default function Home() {
       } catch {
         // Coordinates alone are still a valid pickup address.
       }
-      if (!mounted.current) return;
+      if (!mounted.current || (!force && pickupTouchedRef.current)) return;
+      pickupTouchedRef.current = false;
       setPickup({ address, city, coords: current, source: 'gps' });
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || (!force && pickupTouchedRef.current)) return;
       setLocationError(
         error instanceof Error
           ? error.message
@@ -233,6 +300,7 @@ export default function Home() {
     if (!mounted.current || tapSeq.current !== mine) return;
     const place: PlaceValue = { address: addressText, city, coords: location, source: 'map' };
     if (target === 'pickup') {
+      pickupTouchedRef.current = true;
       setPickup(place);
       setMapTarget('drop');
     } else {
@@ -592,6 +660,54 @@ export default function Home() {
     }
   }
 
+  async function repeatLastRide() {
+    if (!user?.id || repeatBusy) return;
+    setRepeatBusy(true);
+    try {
+      const last = await fetchLastCustomerRide(user.id);
+      if (!mounted.current) return;
+      if (!last) {
+        Alert.alert(
+          'No previous ride',
+          'Complete or cancel a ride first, then you can repeat it here.',
+        );
+        return;
+      }
+      applyRepeatDraft(rideToRepeatDraft(last));
+      setBookingNotice('Last ride loaded. Adjust pickup or drop if needed.');
+    } catch (error) {
+      if (mounted.current) {
+        Alert.alert(
+          'Could not load last ride',
+          error instanceof Error ? error.message : 'Please try again.',
+        );
+      }
+    } finally {
+      if (mounted.current) setRepeatBusy(false);
+    }
+  }
+
+  async function handleSavePlace(label: string) {
+    if (!user?.id || !saveTarget || !saveTarget.place.coords) return;
+    try {
+      const updated = await saveSavedPlace(user.id, {
+        label,
+        address: saveTarget.place.address,
+        city: saveTarget.place.city,
+        coords: saveTarget.place.coords,
+      });
+      if (!mounted.current) return;
+      setSavedPlaces(updated);
+      setBookingNotice(`Saved "${label.trim()}" to Saved Places.`);
+      setSaveTarget(null);
+    } catch (error) {
+      Alert.alert(
+        'Could not save place',
+        error instanceof Error ? error.message : 'Please try again.',
+      );
+    }
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.flex}
@@ -697,22 +813,49 @@ export default function Home() {
             />
           </View>
 
+          <View style={styles.quickToolsRow}>
+            <Text style={styles.quickToolsTitle}>Saved Places</Text>
+            <Pressable
+              onPress={() => void repeatLastRide()}
+              disabled={repeatBusy}
+              accessibilityRole="button"
+              accessibilityLabel="Repeat last ride"
+              style={[styles.repeatBtn, repeatBusy && styles.repeatBtnDisabled]}
+            >
+              <Ionicons name="repeat-outline" size={15} color={colors.primary} />
+              <Text style={styles.repeatBtnText}>
+                {repeatBusy ? 'Loading last ride…' : 'Repeat Last Ride'}
+              </Text>
+            </Pressable>
+          </View>
+          {savedPlaces.length === 0 ? (
+            <Text style={styles.savedHint}>
+              Save a pinned place with "Save place" to create Home, Work or custom quick chips
+              under Pickup and Drop.
+            </Text>
+          ) : null}
+
           <LocationPicker
             label="Pickup"
             value={pickup}
-            onChange={setPickup}
-            onUseGps={() => void loadPickupFromGps()}
+            onChange={value => {
+              pickupTouchedRef.current = true;
+              setPickup(value);
+            }}
+            onUseGps={() => void loadPickupFromGps(true)}
             gpsBusy={gpsBusy}
             onPickOnMap={() => setMapTarget('pickup')}
             mapActive={mapTarget === 'pickup'}
             placeholder="Search pickup address or area"
             noCoordsHint="Pickup needs a pin — choose a suggestion, a city chip, or tap the map."
             onInputFocus={scrollInputAboveKeyboard}
+            savedPlaces={savedPlaces}
+            onSavePlace={place => setSaveTarget({ kind: 'pickup', place })}
           />
           {Boolean(locationError) && (
             <View style={styles.errorBox}>
               <Text style={styles.errorText}>{locationError}</Text>
-              <Pressable onPress={() => void loadPickupFromGps()}>
+              <Pressable onPress={() => void loadPickupFromGps(true)}>
                 <Text style={styles.link}>Try location again</Text>
               </Pressable>
             </View>
@@ -727,6 +870,8 @@ export default function Home() {
             placeholder="Where to? Search address or choose a city"
             noCoordsHint="Custom destination without a pin — you can still book; fare is agreed in chat."
             onInputFocus={scrollInputAboveKeyboard}
+            savedPlaces={savedPlaces}
+            onSavePlace={place => setSaveTarget({ kind: 'drop', place })}
           />
 
           <View style={styles.summary}>
@@ -794,6 +939,15 @@ export default function Home() {
 
         <BottomTabBar role="customer" active="home" />
       </View>
+
+      <SavePlaceModal
+        visible={Boolean(saveTarget)}
+        targetLabel={saveTarget?.kind === 'pickup' ? 'Pickup' : 'Drop'}
+        place={saveTarget?.place ?? null}
+        existingLabels={savedPlaces.map(place => place.label)}
+        onSave={label => void handleSavePlace(label)}
+        onClose={() => setSaveTarget(null)}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -859,6 +1013,43 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       paddingHorizontal: 14,
       paddingTop: 14,
       gap: 12,
+    },
+    quickToolsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    quickToolsTitle: {
+      color: c.text,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    repeatBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+      borderRadius: 12,
+      backgroundColor: c.primarySoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    repeatBtnDisabled: {
+      opacity: 0.6,
+    },
+    repeatBtnText: {
+      color: c.primary,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    savedHint: {
+      color: c.textMuted,
+      fontSize: 11.5,
+      lineHeight: 16,
+      marginTop: -5,
     },
     link: {
       color: c.primary,

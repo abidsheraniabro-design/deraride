@@ -14,6 +14,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { RideCard } from '@/components/RideCard';
 import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
 import { notifyRideCancelled } from '@/lib/rideSession';
+import { storeRepeatRide } from '@/lib/savedPlaces';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
@@ -26,6 +27,7 @@ export default function History() {
   const [rides, setRides] = useState<Ride[]>([]);
   const [loading, setLoading] = useState(true);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [repeatBusy, setRepeatBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) {
@@ -92,6 +94,27 @@ export default function History() {
     );
   }
 
+  async function repeatLastRide() {
+    if (!user || repeatBusy) return;
+    const last = rides.find(r => r.status === 'completed' || r.status === 'cancelled');
+    if (!last) {
+      Alert.alert(
+        'No previous ride',
+        'Complete or cancel a ride first, then you can repeat it here.',
+      );
+      return;
+    }
+    setRepeatBusy(true);
+    try {
+      await storeRepeatRide(user.id, last);
+      router.replace('/(customer)/home');
+    } catch {
+      Alert.alert('Could not prepare last ride', 'Please try again.');
+    } finally {
+      setRepeatBusy(false);
+    }
+  }
+
   return (
     <View style={styles.screen}>
       <View style={styles.header}>
@@ -105,6 +128,18 @@ export default function History() {
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </Pressable>
         <Text style={styles.title}>Ride history</Text>
+        <Pressable
+          disabled={loading || repeatBusy}
+          onPress={() => void repeatLastRide()}
+          accessibilityRole="button"
+          accessibilityLabel="Repeat last ride"
+          style={[styles.repeatBtn, (loading || repeatBusy) && styles.disabled]}
+        >
+          <Ionicons name="repeat-outline" size={15} color={colors.primary} />
+          <Text style={styles.repeatBtnText}>
+            {repeatBusy ? 'Loading…' : 'Repeat Last Ride'}
+          </Text>
+        </Pressable>
       </View>
 
       {loading ? (
@@ -187,9 +222,26 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       backgroundColor: c.surface,
     },
     title: {
+      flex: 1,
       fontSize: 26,
       fontWeight: '800',
       color: c.text,
+    },
+    repeatBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 12,
+      backgroundColor: c.primarySoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    repeatBtnText: {
+      color: c.primary,
+      fontSize: 11.5,
+      fontWeight: '800',
     },
     center: {
       flex: 1,

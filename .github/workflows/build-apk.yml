@@ -251,6 +251,31 @@ jobs:
           grep -qF "Book a ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the clean Customer Home hero title"; exit 1; }
           grep -qF "Driver dashboard" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the clean Driver Dashboard hero title"; exit 1; }
           grep -qF "Your role could not be saved" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the DB-verified role save guard"; exit 1; }
+          grep -qF "Saved Places" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain Saved Places"; exit 1; }
+          grep -qF "saved_places_" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the per-user saved_places_ storage key"; exit 1; }
+          grep -qF "Save place" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Save place action"; exit 1; }
+          grep -qF "Repeat Last Ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain Repeat Last Ride"; exit 1; }
+          grep -qF "Driver ~" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer driver ETA line"; exit 1; }
+          grep -qF "km away" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer driver distance wording"; exit 1; }
+          grep -qF "To pickup: ~" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver pickup ETA line"; exit 1; }
+          grep -qF "To drop: ~" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver drop ETA line"; exit 1; }
+          grep -qF "Navigate to pickup" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver pickup Navigate action"; exit 1; }
+          grep -qF "Navigate to drop" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver drop Navigate action"; exit 1; }
+          grep -qF "geo:" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the geo: maps intent"; exit 1; }
+          grep -qF "https://www.google.com/maps/search/?api=1&query=" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Google Maps fallback URL"; exit 1; }
+          grep -qF "Share Ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain Share Ride"; exit 1; }
+          grep -qF "Emergency/SOS" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the emergency share/SOS note"; exit 1; }
+          grep -qF "Emergency SOS" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the SOS confirmation dialog"; exit 1; }
+          grep -qF "tel:" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the SOS tel: dialer intent"; exit 1; }
+          grep -qF "sms:" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the SOS sms: composer intent"; exit 1; }
+          grep -qF "Emergency contact (SOS)" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Emergency contact (SOS) profile setting"; exit 1; }
+          grep -qF "Today:" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Driver Dashboard Today earnings summary"; exit 1; }
+          grep -qF "This week:" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Driver Dashboard This week earnings summary"; exit 1; }
+          grep -qF "Main 2 min me pohanch raha hoon" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the chat quick reply chip"; exit 1; }
+          grep -qF "Aap kahan hain?" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the chat location quick reply chip"; exit 1; }
+          grep -qF "Fare PKR ___ theek hai?" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer fare quick reply chip"; exit 1; }
+          grep -qF "Main aa raha hoon" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver quick reply chip"; exit 1; }
+          grep -qF "Quick reply" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the quick reply accessibility label"; exit 1; }
 
           # Write aapt2 output to files and grep the files directly. Piping a large
           # variable into `grep -q` can trigger SIGPIPE under `set -o pipefail` when
@@ -266,6 +291,6 @@ jobs:
           grep -qF "0x00000010" "$RUNNER_TEMP/android-manifest.txt" || { echo "::error::Manifest does not use adjustResize (0x10)"; exit 1; }
           grep -qE 'scheme.*="deraride"' "$RUNNER_TEMP/android-manifest.txt" || { echo "::error::Manifest has no deraride deep-link scheme"; exit 1; }
 
-          echo "APK verified: versionName=$VERSION_NAME versionCode=$VERSION_CODE size=$APK_MB MB, bundle has Supabase URL+anon key, OSRM, Nominatim, book_ride/cancel_ride/release_ride RPCs, chat+voice, contact header, driver request popup, cancelled ride/Book New Ride state, Nearby Pending Ride Requests + Skipped badge, Ride request sound setting with bundled new-ride/car-start sounds, live location, ride alerts, rating modal, driver scoreboard, OAuth exchange, in-app updater (GitHub releases list -> single highest semver, persisted Later skip, pre-install latest re-verify, fixed deraride-update.apk + cache cleanup, installer intent + Check for Updates), gated Realtime diagnostics, v1.0.21 clean Customer Home/Driver Dashboard hero (no top shortcut pills, scenic hero under status bar, single safe-area inset; login/driver-setup safe-area padding) with v1.0.20 DB-authoritative role/driver_setup routing (profiles.role + driver_profiles completeness, no AsyncStorage override), notched bottom tabs/Drivers+Customers discovery/opt-in customer_presence demand/Profile & Settings/4 persisted themes (Frost Mountain, Midnight Drive, Emerald Valley, Royal Dusk), attribution, INTERNET+CAMERA+REQUEST_INSTALL_PACKAGES+VIBRATE permissions, adjustResize, deraride scheme"
+          echo "APK verified: versionName=$VERSION_NAME versionCode=$VERSION_CODE size=$APK_MB MB, bundle has Supabase URL+anon key, OSRM, Nominatim, book_ride/cancel_ride/release_ride RPCs, chat+voice + role-aware quick reply chips, contact header, driver request popup, cancelled ride/Book New Ride state, Nearby Pending Ride Requests + Skipped badge, Ride request sound setting with bundled new-ride/car-start sounds, live location, ride alerts, rating modal, driver scoreboard, Driver Dashboard Today/This week earnings summary, Saved Places + Repeat Last Ride, customer/driver ETA lines + driver Navigate geo:/Google Maps buttons + Share Ride + SOS tel:/sms: confirmation with saved emergency contact, OAuth exchange, in-app updater (GitHub releases list -> single highest semver, persisted Later skip, pre-install latest re-verify, fixed deraride-update.apk + cache cleanup, installer intent + Check for Updates), gated Realtime diagnostics, v1.0.22 safety/UX features with v1.0.21 clean Customer Home/Driver Dashboard hero (no top shortcut pills, scenic hero under status bar, single safe-area inset; login/driver-setup safe-area padding) and v1.0.20 DB-authoritative role/driver_setup routing (profiles.role + driver_profiles completeness, no AsyncStorage override), notched bottom tabs/Drivers+Customers discovery/opt-in customer_presence demand/Profile & Settings/4 persisted themes (Frost Mountain, Midnight Drive, Emerald Valley, Royal Dusk), attribution, INTERNET+CAMERA+REQUEST_INSTALL_PACKAGES+VIBRATE permissions, adjustResize, deraride scheme"
       - uses: actions/upload-artifact@v4
         with: { name: deraride-release-apk, path: android/app/build/outputs/apk/release/*.apk }

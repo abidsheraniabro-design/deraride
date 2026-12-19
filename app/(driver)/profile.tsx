@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
 import { DriverSoundSettings } from '@/components/DriverSoundSettings';
+import { EmergencyContactSetting } from '@/components/EmergencyContactSetting';
 import { ImagePreviewModal } from '@/components/ImagePreviewModal';
 import { RealtimeDebugSettings } from '@/components/RealtimeDebugSettings';
 import { ThemePicker } from '@/components/ThemePicker';
@@ -244,6 +245,7 @@ export default function DriverProfile() {
         <DriverSoundSettings />
         <ThemePicker />
         <UpdateSection />
+        <EmergencyContactSetting />
         <RealtimeDebugSettings />
 
         <Pressable

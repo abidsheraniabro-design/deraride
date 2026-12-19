@@ -7,7 +7,7 @@ on:
         description: Build run ID that produced deraride-release-apk
         required: true
       tag:
-        description: Release tag (for example v1.0.21)
+        description: Release tag (for example v1.0.22)
         required: true
       target_sha:
         description: Full commit SHA the release tag should point to (defaults to the dispatched ref)
@@ -78,9 +78,18 @@ jobs:
           if [ -z "$TARGET" ]; then TARGET=$(git rev-parse HEAD); fi
           NOTES=$(mktemp)
           cat > "$NOTES" <<'EOF'
-          Dera Ride v1.0.21 — clean mountain hero chrome, safe-area polish + v1.0.20 routing/updater fixes
+          Dera Ride v1.0.22 — Saved Places, Repeat Last Ride, ETA + Navigate, Share Ride, SOS, Today earnings & chat quick replies
 
-          Top-of-screen / safe-area cleanup (v1.0.21):
+          New UX / safety features (v1.0.22):
+          - Saved Places + Repeat Last Ride (customer): per-user Home/Work/custom shortcut chips (`saved_places_<user_id>` in AsyncStorage) under Pickup and Drop on Customer Home. Saving a pinned place captures address + city + lat/lng; tapping a chip fills the field instantly with the address and pin while typed search, GPS and map pinning keep working. Repeat Last Ride is available on Customer Home and Ride History and prefills Pickup/Drop from the customer's most recent completed or cancelled ride by `created_at`, with a clear message when there is no previous ride.
+          - ETA + Navigate: Customer ride after acceptance shows a clear driver ETA/distance from the driver's live location to pickup (OSRM `routeBetween` with Haversine fallback), e.g. `Driver ~2.4 km away · ~5 min to pickup`. Driver ride shows ETA/distance to pickup and then to drop once in progress, plus Navigate buttons for pickup and drop that open `geo:<lat>,<lng>?q=<lat>,<lng>(<label>)` with a Google Maps search URL fallback.
+          - Share My Ride (customer + driver): active ride screens have a Share Ride button using the system share sheet with pickup area, destination, driver name/car/plate where available, status and `Track: Dera Ride app.` plus an emergency/SOS note. Works offline through the OS share sheet.
+          - SOS (customer + driver): subtle red SOS button on active ride screens. Shows a confirmation dialog first, then opens the dialer (`tel:`) for Pakistan emergency `15` or the user-saved emergency contact (Profile -> Emergency contact (SOS)), or offers an SMS composer (`sms:`) prefilled with the ride summary. SOS never auto-dials or auto-sends.
+          - Driver Today Earnings Summary: compact card on Driver Dashboard showing `Today: <n> rides · PKR <total>` and `This week: <n> rides · PKR <total>` computed client-side from completed rides (`agreed_fare` fallback `fare`) for the current local day / week; the query is limited to rides from the last 30 days. No paid analytics.
+          - Chat Quick Reply Chips (customer + driver): horizontally scrollable chips above the chat input. Customer: `Main 2 min me pohanch raha hoon`, `Aap kahan hain?`, `Fare PKR ___ theek hai?`; Driver: `Main aa raha hoon`, `Main 2 min me pohanch raha hoon`, `Aap kahan hain?`. Tapping a chip fills the input without auto-sending.
+          - Version bumped to 1.0.22 / versionCode 22 so existing v1.0.21 installs receive this release through the highest-semver in-app updater. Existing features, themes, responsive layout, keyboard avoidance and SQL schema are unchanged.
+
+          Included from v1.0.21 — Top-of-screen / safe-area cleanup:
           - Removed the stray rounded translucent shortcut pills at the top of Customer Home (History/Profile) and Driver Dashboard (Earnings/Profile). The hero is now just the kicker + title over the scenic mountain backdrop; Profile/Settings tab and hub cards still reach History, Drivers near you, Earnings and Driver dashboard.
           - ScenicHero paints the mountain photo + theme gradient behind the entire header including the status-bar safe area, with content padding applied inside the hero. Customer Home, Driver Dashboard, customer Drivers discovery and driver Customers discovery each use a single `useSafeAreaInsets().top` value (`insets.top + 10`) — no duplicate status-bar spacer, double padding or overlay covering content.
           - Login and Driver Setup scroll content now uses `useSafeAreaInsets()` for top/bottom padding instead of fixed offsets, matching Role Selection and the ride/chat screens under edge-to-edge status bars.
@@ -135,12 +144,12 @@ jobs:
           - Contrast is tuned for light and dark palettes; keyboard-safe/responsive layouts, realtime/polling fallbacks, chat/voice, live location, sounds, updater, RPCs and gated logs are preserved.
 
           Notes:
-          - This v1.0.21 build keeps the v1.0.20 role-routing and highest-semver updater fixes; existing saved roles and driver_profiles rows are untouched. No new SQL migration is needed for v1.0.21.
+          - This v1.0.22 build adds the customer/driver Safety & UX features and keeps the v1.0.21 hero/safe-area, v1.0.20 role-routing and highest-semver updater fixes; no SQL schema change is needed, so no new migration file is required (existing `0011_customer_presence.sql` and `0012_role_setup_routing.sql` notes below still apply if you have not run them yet).
           - Run `supabase/migrations/0012_role_setup_routing.sql` in the Supabase SQL editor so brand-new Google accounts start with `profiles.role = NULL` and see Role Selection. Until applied, a brand-new account created by the old trigger defaults to `customer` and goes to Customer Home.
           - Run `supabase/migrations/0011_customer_presence.sql` to enable customer demand pins (the toggle shows a clear migration hint until applied).
-          - Versions: 1.0.21 / versionCode 21 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes.
-          - Verified with `tsc --noEmit`, a production `expo export` bundle check, and CI release APK checks (versionName 1.0.21 / versionCode 21, permanent keystore signer, highest-semver updater + skip + pre-install verification strings, DB-first routing strings, discovery/demand/themes/Profile & Settings strings, clean hero titles, permissions including VIBRATE).
-          - Built with the permanent release keystore (SHA-256 B0:A4:24:E4:CA:0C:D1:1C:87:BE:CC:9A:5D:2A:4C:46:06:1A:F3:FF:AE:A3:66:D4:19:9F:A8:67:DB:61:82:24), so existing v1.0.19 users update in place via the in-app updater or Profile -> About Dera Ride -> Check for Updates.
+          - Versions: 1.0.22 / versionCode 22 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes.
+          - Verified with `tsc --noEmit`, a production `expo export` bundle check, and CI release APK checks (versionName 1.0.22 / versionCode 22, permanent keystore signer, highest-semver updater + skip + pre-install verification strings, Saved Places / Repeat Last Ride / ETA + Navigate / Share Ride / SOS / Today earnings / quick reply chip strings, DB-first routing strings, discovery/demand/themes/Profile & Settings strings, clean hero titles, permissions including VIBRATE).
+          - Built with the permanent release keystore (SHA-256 B0:A4:24:E4:CA:0C:D1:1C:87:BE:CC:9A:5D:2A:4C:46:06:1A:F3:FF:AE:A3:66:D4:19:9F:A8:67:DB:61:82:24), so existing v1.0.21 users update in place via the in-app updater or Profile -> About Dera Ride -> Check for Updates.
 
           EOF
           NOTES_BODY=$(cat "$NOTES")
