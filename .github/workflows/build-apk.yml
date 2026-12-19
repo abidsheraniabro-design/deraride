@@ -243,7 +243,7 @@ jobs:
           grep -qF "app_theme" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the persisted app_theme key"; exit 1; }
           grep -qF "Profile & Settings" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the consolidated Profile & Settings screen"; exit 1; }
           grep -qF "Could not load your account" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the DB-first account loading error state"; exit 1; }
-          grep -qF "Checking your account" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the DB-first account check loading state"; exit 1; }
+          grep -qF "Retry loading your account" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the DB-first account check retry state"; exit 1; }
           grep -qF "Your role could not be saved" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the DB-verified role save guard"; exit 1; }
 
           PERMISSIONS=$("$AAPT2" dump permissions "$APK")
