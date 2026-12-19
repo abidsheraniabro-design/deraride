@@ -288,8 +288,8 @@ export function UpdatePrompt() {
               <ActivityIndicator color={colors.primary} />
               <Text style={styles.statusText}>
                 {progress === 100 || downloadedRef.current
-                  ? 'Verifying the latest GitHub release…'
-                  : 'Checking the latest GitHub release…'}
+                  ? 'Verifying the latest GitHub release...'
+                  : 'Checking the latest GitHub release...'}
               </Text>
             </View>
           )}
