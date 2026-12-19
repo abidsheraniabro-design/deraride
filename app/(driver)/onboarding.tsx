@@ -12,7 +12,7 @@ import {
   View,
   findNodeHandle,
 } from 'react-native';
-import { router } from 'expo-router';
+import { Redirect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { isValidPakistaniMobile, normalizePhoneInput } from '@/lib/contact';
@@ -25,7 +25,7 @@ import {
 import { describeError, withRetry } from '@/lib/network';
 import { choosePhotoSource, pickPhoto, type PickedPhoto } from '@/lib/photoPicker';
 import { useTheme } from '@/lib/theme';
-import { useAuthStore } from '@/store/authStore';
+import { resolveAuthDestination, useAuthStore } from '@/store/authStore';
 
 type FailureStage =
   | 'Picking photo failed'
@@ -36,7 +36,13 @@ type FailureStage =
 
 export default function Onboarding() {
   const { colors } = useTheme();
-  const user = useAuthStore(s => s.session?.user)!;
+  const session = useAuthStore(s => s.session);
+  const user = session?.user;
+  const authLoading = useAuthStore(s => s.loading);
+  const profile = useAuthStore(s => s.profile);
+  const profileStatus = useAuthStore(s => s.profileStatus);
+  const driverProfileComplete = useAuthStore(s => s.driverProfileComplete);
+  const refresh = useAuthStore(s => s.refresh);
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollView>(null);
   const inputRefs = useRef<Record<string, TextInput | null>>({});
@@ -60,6 +66,28 @@ export default function Onboarding() {
     },
     [],
   );
+
+  useEffect(() => {
+    if (!authLoading && session && profileStatus === 'idle') void refresh();
+  }, [authLoading, session, profileStatus, refresh]);
+
+  // Driver Setup is only valid for a DB driver account that still lacks a
+  // complete driver_profiles row. Everything else goes back through the
+  // single DB-driven router at "/".
+  if (authLoading || !session || !user || profileStatus !== 'ready') {
+    return <Redirect href="/" />;
+  }
+  const destination = resolveAuthDestination({
+    session,
+    profile,
+    profileStatus,
+    driverProfileComplete,
+  });
+  if (destination !== '/(driver)/onboarding') {
+    return <Redirect href={destination ?? '/'} />;
+  }
+  const userId = session.user.id;
+  const defaultFullName = session.user.user_metadata?.full_name || 'Driver';
 
   function scrollInputAboveKeyboard(key: string) {
     if (focusTimer.current) clearTimeout(focusTimer.current);
@@ -161,8 +189,8 @@ export default function Onboarding() {
         // ArrayBuffer uploads (decode(base64)) overwrite fixed keys and avoid
         // FormData/Blob/URI request bodies on Android release builds.
         [carPhotoUrl, avatarUrl] = await Promise.all([
-          uploadBase64Image('car-photos', `${user.id}/car.jpg`, carBase64),
-          uploadBase64Image('avatars', `${user.id}/avatar.jpg`, avatarBase64),
+          uploadBase64Image('car-photos', `${userId}/car.jpg`, carBase64),
+          uploadBase64Image('avatars', `${userId}/avatar.jpg`, avatarBase64),
         ]);
         devLog('[driver-onboarding] Photo upload ok', { carPhotoUrl, avatarUrl });
       } catch (error) {
@@ -176,14 +204,14 @@ export default function Onboarding() {
           const p = await supabase
             .from('profiles')
             .update({
-              full_name: user.user_metadata?.full_name || 'Driver',
+              full_name: defaultFullName,
               phone: normalizePhoneInput(form.phone),
               avatar_url: avatarUrl,
             })
-            .eq('id', user.id);
+            .eq('id', userId);
           if (p.error) throw p.error;
           const d = await supabase.from('driver_profiles').upsert({
-            user_id: user.id,
+            user_id: userId,
             car_model: form.car_model,
             car_year: Number(form.car_year),
             car_color: form.car_color,
@@ -200,7 +228,6 @@ export default function Onboarding() {
         });
         await useAuthStore.getState().refresh();
         setStage('');
-        router.replace('/(driver)/dashboard');
       } catch (error) {
         reportFailure('Profile save failed', error);
       }

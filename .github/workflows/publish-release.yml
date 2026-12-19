@@ -54,9 +54,18 @@ jobs:
           if [ -z "$TARGET" ]; then TARGET=$(git rev-parse HEAD); fi
           NOTES=$(mktemp)
           cat > "$NOTES" <<'EOF'
-          Dera Ride v1.0.19 — notched floating dock, nearby drivers & customer demand, Profile/Settings hub and four themes
+          Dera Ride v1.0.20 — DB-authoritative role/driver-setup routing, plus the v1.0.19 floating dock, discovery, demand and themes
 
-          Premium floating bottom navigation:
+          Profile & role persistence routing (v1.0.20):
+          - On app startup/session restore, fresh Google sign-in, auth callback and profile refreshes, `store/authStore.ts` checks the Supabase DB for the signed-in UUID before navigating: `profiles` (`role`, name/phone/avatar) and the `driver_profiles` row (car model/year/color/plate/photo).
+          - `profiles.role = 'driver'` + a complete `driver_profiles` row → Driver Dashboard (Role Selection and Driver Setup skipped).
+          - `profiles.role = 'driver'` + missing/incomplete `driver_profiles` row → Driver Setup only.
+          - `profiles.role = 'customer'` → Customer Home.
+          - `profiles.role` NULL/empty (brand-new account) → Role Selection only, with self-guarding screens and an upsert so a missing profile row is repaired.
+          - The local AsyncStorage role-selection flag no longer affects routing, so app data clear / reinstall with the same Gmail (same auth UUID) restores the same destination. A loading check gates navigation; a DB error shows Retry / Sign out instead of guessing.
+          - New `supabase/migrations/0012_role_setup_routing.sql`: makes `profiles.role` nullable, updates `handle_new_user()` to create brand-new profiles with no role (existing roles untouched), re-asserts owner grants and reloads the schema.
+
+          Included from v1.0.19 — Premium floating bottom navigation:
           - New custom floating pill dock (`components/BottomTabBar.tsx`) with a real SVG curved notch/cutout, animated spring active bubble (white icon + neon/green accent) and safe-area aware positioning.
           - Role-based tabs: Home, Discovery (customer "Drivers" / driver "Customers") and Profile/Settings. Tabs switch with `router.replace`; the dock hides while the keyboard is open and stays off ride/chat/setup screens.
           - Customer active-ride card and the driver's online/request bubble are offset above the dock (`useAboveTabBarOffset`) so nothing clips on small screens; home/profile scroll content adds dock spacing.
@@ -87,9 +96,10 @@ jobs:
           - Contrast is tuned for light and dark palettes; keyboard-safe/responsive layouts, realtime/polling fallbacks, chat/voice, live location, sounds, updater, RPCs and gated logs are preserved.
 
           Notes:
-          - Run `supabase/migrations/0011_customer_presence.sql` in the Supabase SQL editor on existing projects to enable customer demand pins. Every other v1.0.19 feature works without it (the toggle shows a clear migration hint until applied).
-          - Versions bumped to 1.0.19 / versionCode 19 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes.
-          - Verified with `tsc --noEmit`, a production `expo export` bundle check, and CI release APK checks (versionName 1.0.19 / versionCode 19, permanent keystore signer, bundle strings for discovery/demand/themes/Profile & Settings, permissions including VIBRATE).
+          - Run `supabase/migrations/0012_role_setup_routing.sql` in the Supabase SQL editor so brand-new Google accounts start with `profiles.role = NULL` and see Role Selection; existing saved roles and driver_profiles rows are untouched. Until applied, a brand-new account created by the old trigger defaults to `customer` and goes to Customer Home.
+          - Run `supabase/migrations/0011_customer_presence.sql` to enable customer demand pins (the toggle shows a clear migration hint until applied).
+          - Versions bumped to 1.0.20 / versionCode 20 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes.
+          - Verified with `tsc --noEmit`, a production `expo export` bundle check, and CI release APK checks (versionName 1.0.20 / versionCode 20, permanent keystore signer, DB-first routing bundle strings, discovery/demand/themes/Profile & Settings strings, permissions including VIBRATE).
           - Built with the permanent release keystore (SHA-256 B0:A4:24:E4:CA:0C:D1:1C:87:BE:CC:9A:5D:2A:4C:46:06:1A:F3:FF:AE:A3:66:D4:19:9F:A8:67:DB:61:82:24), so existing users update in place via the in-app updater or Profile → About Dera Ride → Check for Updates.
 
           EOF

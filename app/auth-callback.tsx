@@ -33,8 +33,7 @@ export default function AuthCallback() {
           devLog('[auth] cold-start callback URL:', initial);
           const next = await completeAuthCallbackUrl(initial);
           if (!mounted) return;
-          useAuthStore.setState({ session: next });
-          await useAuthStore.getState().refresh();
+          await useAuthStore.getState().setSession(next);
           if (!mounted) return;
           router.replace('/');
           return;

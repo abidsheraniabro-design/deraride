@@ -34,10 +34,10 @@ export default function Login() {
     setStatus('Starting…');
     try {
       const session = await signInWithGoogle(setStatus);
-      // The auth listener may not have fired yet; set it directly so the redirect
-      // below can never bounce back to this screen (which looked like a dead button).
-      useAuthStore.setState({ session });
-      await useAuthStore.getState().refresh();
+      // Check the DB profile + driver_profiles row before routing to Role
+      // Selection, Driver Setup or a dashboard.
+      setStatus('Signed in. Checking your account…');
+      await useAuthStore.getState().setSession(session);
       setStatus('Signed in. Loading…');
       router.replace('/');
     } catch (e) {
@@ -129,7 +129,7 @@ export default function Login() {
 
         <View style={styles.footer}>
           <Text style={styles.footerName}>Developed by Abid Sherani</Text>
-          <Text style={styles.footerVersion}>v1.0.19</Text>
+          <Text style={styles.footerVersion}>v1.0.20</Text>
         </View>
       </ScrollView>
     </ScenicBackdrop>

@@ -1,4 +1,4 @@
-# Dera Ride v1.0.17 — DB & Storage Hygiene Audit (v1.0.18–v1.0.19 notes)
+# Dera Ride v1.0.17 — DB & Storage Hygiene Audit (v1.0.18–v1.0.20 notes)
 
 Audit of `supabase/migrations/0001`–`0010` and the current mobile client
 (`app/`, `components/`, `lib/`, `hooks/`, `store/`, `scripts/`). No database
@@ -19,7 +19,7 @@ The 7-day automatic cleanup (`scripts/cleanup-chat.mjs`,
 | `enforce_ride_transition` trigger | Ride state machine / metadata updates |
 | `validate_ride_rating`, `refresh_driver_rating` triggers | Rating validation + `avg_rating` |
 | `is_ride_participant` | Messages RLS (including pending-ride chat) |
-| `handle_new_user` trigger | OAuth profile creation |
+| `handle_new_user` trigger | OAuth profile creation (`0012` creates new profiles with `role = NULL` until Role Selection; existing roles kept) |
 | Storage buckets `avatars`, `car-photos` | Profile / car photo uploads (`lib/images.ts`) |
 | Storage bucket `chat-voice` | Voice notes (`components/RideChat.tsx`) |
 | Policies: profiles, driver_profiles, drivers_live, rides (participants/online drivers), messages (read/send), ratings (read/rate completed), chat-voice, avatars, car-photos (and legacy ride_hides) | Current queries + Realtime RLS |
@@ -61,6 +61,7 @@ where table_schema = 'public';
 
 -- v1.0.18 adds supabase/migrations/0010_booking_resilience.sql (replaces book_ride with stale-pending replacement)
 -- v1.0.19 adds supabase/migrations/0011_customer_presence.sql (opt-in coarse customer demand table with RLS, expiry index, Realtime publication and auto-cleanup of rows expired over an hour ago)
+-- v1.0.20 adds supabase/migrations/0012_role_setup_routing.sql (nullable profiles.role for brand-new accounts, handle_new_user without default role, owner grants; client routes from DB role + driver_profiles completeness)
 
 -- Check whether legacy columns still hold data before dropping
 select count(*) filter (where image_url is not null) as messages_with_image_url,

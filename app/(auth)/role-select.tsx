@@ -14,7 +14,7 @@ import {
   View,
   findNodeHandle,
 } from 'react-native';
-import { Redirect, router } from 'expo-router';
+import { Redirect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,7 +22,11 @@ import { CustomerNeonIcon, DriverNeonIcon } from '@/components/NeonRoleIcons';
 import { ScenicBackdrop } from '@/components/ScenicBackdrop';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
-import { useAuthStore } from '@/store/authStore';
+import {
+  normalizeProfileRole,
+  resolveAuthDestination,
+  useAuthStore,
+} from '@/store/authStore';
 
 type Role = 'customer' | 'driver';
 type Styles = ReturnType<typeof createStyles>;
@@ -124,7 +128,11 @@ export default function RoleSelect() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const session = useAuthStore(s => s.session);
-  const loading = useAuthStore(s => s.loading);
+  const authLoading = useAuthStore(s => s.loading);
+  const profile = useAuthStore(s => s.profile);
+  const profileStatus = useAuthStore(s => s.profileStatus);
+  const driverProfileComplete = useAuthStore(s => s.driverProfileComplete);
+  const refresh = useAuthStore(s => s.refresh);
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollView>(null);
   const nameRef = useRef<TextInput>(null);
@@ -142,6 +150,10 @@ export default function RoleSelect() {
     [],
   );
 
+  useEffect(() => {
+    if (!authLoading && session && profileStatus === 'idle') void refresh();
+  }, [authLoading, session, profileStatus, refresh]);
+
   function scrollNameAboveKeyboard() {
     if (focusTimer.current) clearTimeout(focusTimer.current);
     focusTimer.current = setTimeout(() => {
@@ -152,7 +164,7 @@ export default function RoleSelect() {
     }, 280);
   }
 
-  if (loading && !session) {
+  if (authLoading && !session) {
     return (
       <ScenicBackdrop>
         <View style={styles.loadingWrap}>
@@ -163,6 +175,29 @@ export default function RoleSelect() {
     );
   }
   if (!session) return <Redirect href="/(auth)/login" />;
+  if (profileStatus === 'error') return <Redirect href="/" />;
+  if (profileStatus !== 'ready') {
+    return (
+      <ScenicBackdrop>
+        <View style={styles.loadingWrap}>
+          <ActivityIndicator color={colors.accent} size="large" />
+          <Text style={styles.loadingText}>Checking your account…</Text>
+        </View>
+      </ScenicBackdrop>
+    );
+  }
+
+  const destination = resolveAuthDestination({
+    session,
+    profile,
+    profileStatus,
+    driverProfileComplete,
+  });
+  // Role Selection is only for accounts whose DB profiles.role is still unset.
+  if (destination && destination !== '/(auth)/role-select') {
+    return <Redirect href={destination} />;
+  }
+
   const userId = session.user.id;
 
   async function save() {
@@ -171,16 +206,16 @@ export default function RoleSelect() {
     }
     setBusy(true);
     try {
+      // Upsert so an auth user whose profile row is missing can still be saved.
       const { error } = await supabase
         .from('profiles')
-        .update({ role, full_name: name.trim() })
-        .eq('id', userId);
+        .upsert({ id: userId, role, full_name: name.trim() }, { onConflict: 'id' });
       if (error) throw error;
-      await useAuthStore.getState().markRoleSelected(userId);
       await useAuthStore.getState().refresh();
-      router.replace(
-        role === 'driver' ? '/(driver)/onboarding' : '/(customer)/profile?setup=1',
-      );
+      const saved = useAuthStore.getState();
+      if (saved.profileStatus === 'ready' && normalizeProfileRole(saved.profile?.role) !== role) {
+        throw new Error('Your role could not be saved. Please try again.');
+      }
     } catch (e) {
       Alert.alert(
         'Could not save profile',
@@ -281,7 +316,7 @@ export default function RoleSelect() {
 
           <View style={styles.footer}>
             <Text style={styles.footerName}>Developed by Abid Sherani</Text>
-            <Text style={styles.footerVersion}>Dera Ride v1.0.19</Text>
+            <Text style={styles.footerVersion}>Dera Ride v1.0.20</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
