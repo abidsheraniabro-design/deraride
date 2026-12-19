@@ -1,5 +1,5 @@
 import { devLog } from '@/lib/logger';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,7 @@ import { RatingModal } from '@/components/RatingModal';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideContactCard } from '@/components/RideContactCard';
 import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
+import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
 import { useRideLiveLocation } from '@/lib/rideLive';
@@ -43,6 +44,8 @@ const STATUS_LABEL: Record<string, string> = {
 export default function CustomerRide() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const [ride, setRide] = useState<Ride>();
   const [cancelling, setCancelling] = useState(false);
@@ -260,7 +263,7 @@ export default function CustomerRide() {
   if (!ride) {
     return (
       <View style={[styles.screen, styles.center]}>
-        <ActivityIndicator color="#1f8a70" />
+        <ActivityIndicator color={colors.primary} />
         <Text style={styles.muted}>Loading ride…</Text>
       </View>
     );
@@ -278,7 +281,7 @@ export default function CustomerRide() {
             accessibilityLabel="Back to Home"
             style={styles.backBtn}
           >
-            <Ionicons name="chevron-back" size={22} color="#0f172a" />
+            <Ionicons name="chevron-back" size={22} color={colors.text} />
           </Pressable>
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>Your ride</Text>
@@ -289,7 +292,7 @@ export default function CustomerRide() {
         </View>
         <View style={styles.cancelledWrap}>
           <View style={styles.cancelledIcon}>
-            <Ionicons name="close-circle" size={38} color="#b91c1c" />
+            <Ionicons name="close-circle" size={38} color={colors.danger} />
           </View>
           <Text style={styles.cancelledTitle}>Ride cancelled</Text>
           <Text style={styles.cancelledBody}>
@@ -306,7 +309,7 @@ export default function CustomerRide() {
             accessibilityLabel="Book New Ride"
             style={styles.newRideBtn}
           >
-            <Ionicons name="car-sport" size={18} color="#ffffff" />
+            <Ionicons name="car-sport" size={18} color={colors.onPrimary} />
             <Text style={styles.newRideBtnText}>Book New Ride</Text>
           </Pressable>
           <Text style={styles.cancelledHint}>
@@ -339,7 +342,7 @@ export default function CustomerRide() {
           accessibilityLabel="Go back"
           style={styles.backBtn}
         >
-          <Ionicons name="chevron-back" size={22} color="#0f172a" />
+          <Ionicons name="chevron-back" size={22} color={colors.text} />
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>Your ride</Text>
@@ -367,11 +370,13 @@ export default function CustomerRide() {
             fit
             fitToken={mapFitToken}
             recenter={false}
+            mapDark={isDark}
+            mapBackground={colors.mapBackground}
           />
         ) : null}
         {ride.status === 'pending' && (
           <View style={styles.pendingPill}>
-            <ActivityIndicator size="small" color="#1f8a70" />
+            <ActivityIndicator size="small" color={colors.primary} />
             <Text style={styles.pendingText}>Looking for a driver…</Text>
           </View>
         )}
@@ -409,7 +414,7 @@ export default function CustomerRide() {
 
         <View style={styles.placeBox}>
           <View style={styles.placeRow}>
-            <View style={[styles.dot, { backgroundColor: '#1f8a70' }]} />
+            <View style={[styles.dot, { backgroundColor: colors.primary }]} />
             <View style={styles.placeBody}>
               <Text style={styles.placeLabel}>Pickup</Text>
               <Text style={styles.placeText}>
@@ -419,7 +424,7 @@ export default function CustomerRide() {
           </View>
           <View style={styles.placeDivider} />
           <View style={styles.placeRow}>
-            <View style={[styles.dot, { backgroundColor: '#264653' }]} />
+            <View style={[styles.dot, { backgroundColor: colors.accent }]} />
             <View style={styles.placeBody}>
               <Text style={styles.placeLabel}>Drop / Destination</Text>
               <Text style={styles.placeText}>
@@ -446,7 +451,7 @@ export default function CustomerRide() {
           accessibilityLabel="Open ride chat"
           style={styles.chatBtn}
         >
-          <Ionicons name="chatbubbles-outline" size={18} color="#ffffff" />
+          <Ionicons name="chatbubbles-outline" size={18} color={colors.onPrimary} />
           <Text style={styles.chatBtnText}>Open chat / negotiate</Text>
         </Pressable>
 
@@ -475,7 +480,7 @@ export default function CustomerRide() {
             accessibilityLabel="Rate your driver"
             style={styles.rateBtn}
           >
-            <Ionicons name="star" size={17} color="#b45309" />
+            <Ionicons name="star" size={17} color={colors.warning} />
             <Text style={styles.rateText}>Rate your driver</Text>
           </Pressable>
         )}
@@ -493,257 +498,258 @@ export default function CustomerRide() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: '#f8fafc',
-  },
-  center: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-    backgroundColor: '#ffffff',
-  },
-  backBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#eef2f6',
-  },
-  headerTitle: {
-    color: '#0f172a',
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  headerSubtitle: {
-    color: '#64748b',
-    fontSize: 12,
-    marginTop: 1,
-  },
-  mapBox: {
-    height: 240,
-    backgroundColor: '#e8eef3',
-  },
-  pendingPill: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    bottom: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: 'rgba(255,255,255,0.94)',
-    borderRadius: 20,
-    paddingVertical: 8,
-  },
-  pendingText: {
-    color: '#0f172a',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  content: {
-    padding: 16,
-    paddingBottom: 34,
-    gap: 12,
-  },
-  statusCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-  },
-  statusDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    marginTop: 5,
-    backgroundColor: '#22c55e',
-  },
-  statusDone: {
-    backgroundColor: '#1f8a70',
-  },
-  statusTitle: {
-    color: '#0f172a',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  statusBody: {
-    color: '#475569',
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: 3,
-  },
-  etaText: {
-    color: '#1f8a70',
-    fontSize: 12.5,
-    fontWeight: '800',
-    marginTop: 5,
-  },
-  placeBox: {
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-    paddingHorizontal: 12,
-  },
-  placeRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 9,
-    paddingVertical: 10,
-  },
-  dot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    marginTop: 4,
-  },
-  placeBody: {
-    flex: 1,
-    minWidth: 0,
-    gap: 1,
-  },
-  placeLabel: {
-    color: '#64748b',
-    fontSize: 10.5,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  placeText: {
-    color: '#0f172a',
-    fontSize: 14,
-    fontWeight: '600',
-    lineHeight: 19,
-  },
-  placeDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: '#e2e8f0',
-  },
-  fareText: {
-    color: '#0f172a',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  fareHint: {
-    color: '#64748b',
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: -6,
-  },
-  chatBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: '#1f8a70',
-    borderRadius: 12,
-    paddingVertical: 14,
-  },
-  chatBtnText: {
-    color: '#ffffff',
-    fontSize: 14.5,
-    fontWeight: '800',
-  },
-  cancelBtn: {
-    paddingVertical: 13,
-    borderRadius: 12,
-    backgroundColor: '#fee2e2',
-    alignItems: 'center',
-  },
-  cancelText: {
-    color: '#b91c1c',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-  rateBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 13,
-    borderRadius: 12,
-    backgroundColor: '#fff7ed',
-    borderWidth: 1,
-    borderColor: '#f4a261',
-  },
-  rateText: {
-    color: '#b45309',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  muted: {
-    color: '#64748b',
-    fontSize: 13,
-  },
-  cancelledWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 28,
-    gap: 10,
-  },
-  cancelledIcon: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fee2e2',
-    marginBottom: 4,
-  },
-  cancelledTitle: {
-    color: '#0f172a',
-    fontSize: 24,
-    fontWeight: '900',
-  },
-  cancelledBody: {
-    color: '#475569',
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-    marginBottom: 6,
-  },
-  newRideBtn: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#1f8a70',
-    borderRadius: 15,
-    paddingVertical: 15,
-    shadowColor: '#1f8a70',
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
-  },
-  newRideBtnText: {
-    color: '#ffffff',
-    fontSize: 15.5,
-    fontWeight: '900',
-  },
-  cancelledHint: {
-    color: '#64748b',
-    fontSize: 12,
-    textAlign: 'center',
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    screen: {
+      flex: 1,
+      backgroundColor: c.background,
+    },
+    center: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 16,
+      paddingBottom: 10,
+      backgroundColor: c.card,
+    },
+    backBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.surface,
+    },
+    headerTitle: {
+      color: c.text,
+      fontSize: 20,
+      fontWeight: '800',
+    },
+    headerSubtitle: {
+      color: c.textMuted,
+      fontSize: 12,
+      marginTop: 1,
+    },
+    mapBox: {
+      height: 240,
+      backgroundColor: c.mapBackground,
+    },
+    pendingPill: {
+      position: 'absolute',
+      left: 16,
+      right: 16,
+      bottom: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      backgroundColor: c.card,
+      borderRadius: 20,
+      paddingVertical: 8,
+    },
+    pendingText: {
+      color: c.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    content: {
+      padding: 16,
+      paddingBottom: 34,
+      gap: 12,
+    },
+    statusCard: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      backgroundColor: c.card,
+      borderRadius: 14,
+      padding: 14,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    statusDot: {
+      width: 10,
+      height: 10,
+      borderRadius: 5,
+      marginTop: 5,
+      backgroundColor: c.success,
+    },
+    statusDone: {
+      backgroundColor: c.primary,
+    },
+    statusTitle: {
+      color: c.text,
+      fontSize: 17,
+      fontWeight: '800',
+    },
+    statusBody: {
+      color: c.textMuted,
+      fontSize: 13,
+      lineHeight: 18,
+      marginTop: 3,
+    },
+    etaText: {
+      color: c.primary,
+      fontSize: 12.5,
+      fontWeight: '800',
+      marginTop: 5,
+    },
+    placeBox: {
+      backgroundColor: c.card,
+      borderRadius: 14,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      paddingHorizontal: 12,
+    },
+    placeRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 9,
+      paddingVertical: 10,
+    },
+    dot: {
+      width: 10,
+      height: 10,
+      borderRadius: 5,
+      marginTop: 4,
+    },
+    placeBody: {
+      flex: 1,
+      minWidth: 0,
+      gap: 1,
+    },
+    placeLabel: {
+      color: c.textMuted,
+      fontSize: 10.5,
+      fontWeight: '800',
+      textTransform: 'uppercase',
+      letterSpacing: 0.4,
+    },
+    placeText: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '600',
+      lineHeight: 19,
+    },
+    placeDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: c.border,
+    },
+    fareText: {
+      color: c.text,
+      fontSize: 17,
+      fontWeight: '800',
+    },
+    fareHint: {
+      color: c.textMuted,
+      fontSize: 12,
+      lineHeight: 17,
+      marginTop: -6,
+    },
+    chatBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      backgroundColor: c.primary,
+      borderRadius: 12,
+      paddingVertical: 14,
+    },
+    chatBtnText: {
+      color: c.onPrimary,
+      fontSize: 14.5,
+      fontWeight: '800',
+    },
+    cancelBtn: {
+      paddingVertical: 13,
+      borderRadius: 12,
+      backgroundColor: c.dangerSoft,
+      alignItems: 'center',
+    },
+    cancelText: {
+      color: c.danger,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    disabled: {
+      opacity: 0.6,
+    },
+    rateBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 13,
+      borderRadius: 12,
+      backgroundColor: c.warningSoft,
+      borderWidth: 1,
+      borderColor: c.warning,
+    },
+    rateText: {
+      color: c.warning,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    muted: {
+      color: c.textMuted,
+      fontSize: 13,
+    },
+    cancelledWrap: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 28,
+      gap: 10,
+    },
+    cancelledIcon: {
+      width: 74,
+      height: 74,
+      borderRadius: 37,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.dangerSoft,
+      marginBottom: 4,
+    },
+    cancelledTitle: {
+      color: c.text,
+      fontSize: 24,
+      fontWeight: '900',
+    },
+    cancelledBody: {
+      color: c.textMuted,
+      fontSize: 14,
+      lineHeight: 20,
+      textAlign: 'center',
+      marginBottom: 6,
+    },
+    newRideBtn: {
+      width: '100%',
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: c.primary,
+      borderRadius: 15,
+      paddingVertical: 15,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.3,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 4,
+    },
+    newRideBtnText: {
+      color: c.onPrimary,
+      fontSize: 15.5,
+      fontWeight: '900',
+    },
+    cancelledHint: {
+      color: c.textMuted,
+      fontSize: 12,
+      textAlign: 'center',
+    },
+  });

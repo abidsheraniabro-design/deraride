@@ -3,6 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus, type AudioPlayer } from 'expo-audio';
 import { useEffect, useRef } from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { useTheme } from '@/lib/theme';
 import { formatTime } from './ChatBubble';
 
 function formatDuration(seconds: number) {
@@ -26,6 +27,7 @@ export function VoiceBubble({
   mine: boolean;
   createdAt?: string;
 }) {
+  const { colors } = useTheme();
   const player = useAudioPlayer(uri, { updateInterval: 200 });
   const status = useAudioPlayerStatus(player);
   const busyRef = useRef(false);
@@ -81,8 +83,10 @@ export function VoiceBubble({
     }
   }
 
-  const ink = mine ? '#ffffff' : '#0f766e';
-  const muted = mine ? 'rgba(255,255,255,0.78)' : '#64748b';
+  // Own bubbles use a dark tinted fill in every theme, so white ink and
+  // translucent white controls stay readable across all four palettes.
+  const ink = mine ? '#FFFFFF' : colors.primary;
+  const muted = mine ? 'rgba(255, 255, 255, 0.86)' : colors.textMuted;
 
   return (
     <View
@@ -96,10 +100,10 @@ export function VoiceBubble({
         borderRadius: 19,
         borderTopRightRadius: mine ? 5 : 19,
         borderTopLeftRadius: mine ? 19 : 5,
-        backgroundColor: mine ? '#0f766e' : '#ffffff',
+        backgroundColor: mine ? colors.bubbleOwn : colors.bubbleOther,
         borderWidth: 1,
-        borderColor: mine ? 'rgba(94, 234, 212, 0.42)' : '#dcebe6',
-        shadowColor: mine ? '#0f766e' : '#0f172a',
+        borderColor: colors.border,
+        shadowColor: colors.shadow,
         shadowOpacity: mine ? 0.2 : 0.06,
         shadowRadius: mine ? 7 : 4,
         shadowOffset: { width: 0, height: 3 },
@@ -117,7 +121,7 @@ export function VoiceBubble({
             borderRadius: 18,
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: mine ? 'rgba(255,255,255,0.2)' : '#e2f2ee',
+            backgroundColor: mine ? 'rgba(255, 255, 255, 0.22)' : colors.primarySoft,
           }}
         >
           <Ionicons name={playing ? 'pause' : 'play'} size={18} color={ink} />
@@ -128,7 +132,7 @@ export function VoiceBubble({
             style={{
               height: 3,
               borderRadius: 2,
-              backgroundColor: mine ? 'rgba(255,255,255,0.32)' : '#cbd5e1',
+              backgroundColor: mine ? 'rgba(255, 255, 255, 0.30)' : colors.border,
             }}
           >
             <View
@@ -136,16 +140,25 @@ export function VoiceBubble({
                 width: `${Math.round(progress * 100)}%`,
                 height: 3,
                 borderRadius: 2,
-                backgroundColor: mine ? '#ffffff' : '#1f8a70',
+                backgroundColor: mine ? '#FFFFFF' : colors.primary,
               }}
             />
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ fontSize: 11, color: muted, fontVariant: ['tabular-nums'] }}>
+            <Text
+              style={{
+                fontSize: 11,
+                color: muted,
+                opacity: mine ? 0.8 : 1,
+                fontVariant: ['tabular-nums'],
+              }}
+            >
               {formatDuration(current > 0 && !status.didJustFinish ? current : total)}
             </Text>
             {Boolean(createdAt) && (
-              <Text style={{ fontSize: 11, color: muted }}>{formatTime(createdAt)}</Text>
+              <Text style={{ fontSize: 11, color: muted, opacity: mine ? 0.8 : 1 }}>
+                {formatTime(createdAt)}
+              </Text>
             )}
           </View>
         </View>

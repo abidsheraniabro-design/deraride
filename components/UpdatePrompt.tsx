@@ -1,5 +1,5 @@
 import { devLog } from '@/lib/logger';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '@/lib/theme';
 import {
   checkForUpdate,
   downloadUpdateApk,
@@ -40,6 +41,8 @@ function mb(bytes: number): string {
  * to download and hand the APK to Android's package installer.
  */
 export function UpdatePrompt() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [release, setRelease] = useState<UpdateRelease | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [progress, setProgress] = useState<number | null>(null);
@@ -152,7 +155,7 @@ export function UpdatePrompt() {
         <View style={styles.card} accessibilityViewIsModal>
           <View style={styles.headerRow}>
             <View style={styles.iconCircle}>
-              <Ionicons name="cloud-download-outline" size={24} color="#1f8a70" />
+              <Ionicons name="cloud-download-outline" size={24} color={colors.primary} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>New Version v{release.version} Available</Text>
@@ -190,7 +193,7 @@ export function UpdatePrompt() {
 
           {phase === 'installing' && (
             <View style={styles.statusRow}>
-              <ActivityIndicator color="#1f8a70" />
+              <ActivityIndicator color={colors.primary} />
               <Text style={styles.statusText}>Opening Android installer…</Text>
             </View>
           )}
@@ -270,170 +273,173 @@ export function UpdatePrompt() {
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
-    padding: 18,
-    gap: 14,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  iconCircle: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: '#eef7f4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  title: {
-    color: '#0f172a',
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: '#64748b',
-    fontSize: 12.5,
-    marginTop: 3,
-  },
-  notesBox: {
-    maxHeight: 150,
-    backgroundColor: '#f8fafc',
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-    padding: 10,
-  },
-  notesText: {
-    color: '#334155',
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  progressWrap: {
-    gap: 7,
-  },
-  progressTrack: {
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#e2e8f0',
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#1f8a70',
-  },
-  progressText: {
-    color: '#0f172a',
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  hint: {
-    color: '#64748b',
-    fontSize: 11.5,
-  },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  statusText: {
-    color: '#0f172a',
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  successBox: {
-    backgroundColor: '#eef7f4',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#b7dfd2',
-    padding: 10,
-    gap: 4,
-  },
-  successTitle: {
-    color: '#14532d',
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  successText: {
-    color: '#166534',
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  errorBox: {
-    backgroundColor: '#fef2f2',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#fecaca',
-    padding: 10,
-    gap: 5,
-  },
-  errorTitle: {
-    color: '#991b1b',
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  errorText: {
-    color: '#991b1b',
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  errorHint: {
-    color: '#7f1d1d',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  actions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  button: {
-    flexGrow: 1,
-    minWidth: 110,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primary: {
-    backgroundColor: '#1f8a70',
-  },
-  primaryText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  secondary: {
-    backgroundColor: '#eef7f4',
-    borderWidth: 1,
-    borderColor: '#1f8a70',
-  },
-  secondaryText: {
-    color: '#1f8a70',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  ghost: {
-    backgroundColor: '#f1f5f9',
-  },
-  ghostText: {
-    color: '#334155',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: c.overlay,
+      justifyContent: 'center',
+      padding: 20,
+    },
+    card: {
+      backgroundColor: c.card,
+      borderRadius: 18,
+      padding: 18,
+      gap: 14,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    iconCircle: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      backgroundColor: c.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    title: {
+      color: c.text,
+      fontSize: 18,
+      fontWeight: '800',
+    },
+    subtitle: {
+      color: c.textMuted,
+      fontSize: 12.5,
+      marginTop: 3,
+    },
+    notesBox: {
+      maxHeight: 150,
+      backgroundColor: c.surface,
+      borderRadius: 10,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      padding: 10,
+    },
+    notesText: {
+      color: c.text,
+      fontSize: 12.5,
+      lineHeight: 18,
+    },
+    progressWrap: {
+      gap: 7,
+    },
+    progressTrack: {
+      height: 10,
+      borderRadius: 5,
+      backgroundColor: c.primarySoft,
+      overflow: 'hidden',
+    },
+    progressFill: {
+      height: 10,
+      borderRadius: 5,
+      backgroundColor: c.primary,
+    },
+    progressText: {
+      color: c.text,
+      fontSize: 13,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    hint: {
+      color: c.textMuted,
+      fontSize: 11.5,
+    },
+    statusRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    statusText: {
+      color: c.text,
+      fontSize: 13.5,
+      fontWeight: '600',
+    },
+    successBox: {
+      backgroundColor: c.primarySoft,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: c.success,
+      padding: 10,
+      gap: 4,
+    },
+    successTitle: {
+      color: c.success,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    successText: {
+      color: c.text,
+      fontSize: 12.5,
+      lineHeight: 18,
+    },
+    errorBox: {
+      backgroundColor: c.dangerSoft,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: c.danger,
+      padding: 10,
+      gap: 5,
+    },
+    errorTitle: {
+      color: c.danger,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    errorText: {
+      color: c.danger,
+      fontSize: 12.5,
+      lineHeight: 18,
+    },
+    errorHint: {
+      color: c.danger,
+      fontSize: 12,
+      lineHeight: 17,
+    },
+    actions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    button: {
+      flexGrow: 1,
+      minWidth: 110,
+      paddingVertical: 12,
+      paddingHorizontal: 14,
+      borderRadius: 11,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    primary: {
+      backgroundColor: c.primary,
+    },
+    primaryText: {
+      color: c.onPrimary,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    secondary: {
+      backgroundColor: c.primarySoft,
+      borderWidth: 1,
+      borderColor: c.primary,
+    },
+    secondaryText: {
+      color: c.primary,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    ghost: {
+      backgroundColor: c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    ghostText: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+  });

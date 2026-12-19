@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '@/lib/theme';
 
 type Props = {
   visible: boolean;
@@ -34,6 +35,8 @@ function touchDistance(touches: ReadonlyArray<{ pageX: number; pageY: number }>)
  * button. Works on Android and iOS without extra native gesture libraries.
  */
 export function ImagePreviewModal({ visible, uri, title, onClose }: Props) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const scale = useRef(new Animated.Value(1)).current;
   const scaleValue = useRef(1);
@@ -168,7 +171,7 @@ export function ImagePreviewModal({ visible, uri, title, onClose }: Props) {
             accessibilityLabel="Close photo preview"
             style={styles.closeButton}
           >
-            <Ionicons name="close" size={24} color="#ffffff" />
+            <Ionicons name="close" size={24} color="#FFFFFF" />
           </Pressable>
         </View>
 
@@ -192,49 +195,53 @@ export function ImagePreviewModal({ visible, uri, title, onClose }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(2, 6, 23, 0.96)',
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingBottom: 8,
-  },
-  title: {
-    flex: 1,
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  closeButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.16)',
-  },
-  stage: {
-    flex: 1,
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  image: {
-    width: '100%',
-    height: '100%',
-  },
-  hint: {
-    color: 'rgba(255, 255, 255, 0.65)',
-    fontSize: 12,
-    textAlign: 'center',
-    paddingTop: 8,
-    paddingHorizontal: 16,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: c.bottomBarBg,
+    },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+      paddingHorizontal: 14,
+      paddingBottom: 8,
+    },
+    title: {
+      flex: 1,
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    closeButton: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.overlay,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    stage: {
+      flex: 1,
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    image: {
+      width: '100%',
+      height: '100%',
+    },
+    hint: {
+      color: '#FFFFFF',
+      opacity: 0.65,
+      fontSize: 12,
+      textAlign: 'center',
+      paddingTop: 8,
+      paddingHorizontal: 16,
+    },
+  });

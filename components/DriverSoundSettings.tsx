@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, Switch, Text, View } from 'react-native';
+import { useTheme } from '@/lib/theme';
 import { useSoundStore } from '@/store/soundStore';
 
 /**
@@ -7,6 +9,8 @@ import { useSoundStore } from '@/store/soundStore';
  * new-request chime + vibration alert while the driver is online.
  */
 export function DriverSoundSettings() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const enabled = useSoundStore(s => s.rideRequestSound);
   const setEnabled = useSoundStore(s => s.setRideRequestSound);
 
@@ -14,7 +18,7 @@ export function DriverSoundSettings() {
     <View style={styles.card}>
       <View style={styles.row}>
         <View style={styles.iconWrap}>
-          <Ionicons name="volume-high-outline" size={20} color="#1f8a70" />
+          <Ionicons name="volume-high-outline" size={20} color={colors.primary} />
         </View>
         <View style={styles.textWrap}>
           <Text style={styles.title}>Ride request sound</Text>
@@ -29,48 +33,49 @@ export function DriverSoundSettings() {
           accessibilityRole="switch"
           accessibilityLabel="Ride request sound"
           accessibilityState={{ checked: enabled }}
-          trackColor={{ false: '#cbd5e1', true: '#5eead4' }}
-          thumbColor={enabled ? '#1f8a70' : '#f8fafc'}
+          trackColor={{ false: colors.border, true: colors.primary }}
+          thumbColor={enabled ? colors.onPrimary : colors.surface}
         />
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-    padding: 16,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-  },
-  iconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#e2f2ee',
-  },
-  textWrap: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  title: {
-    color: '#0f172a',
-    fontSize: 15.5,
-    fontWeight: '800',
-  },
-  hint: {
-    color: '#64748b',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: c.card,
+      borderRadius: 16,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      padding: 16,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+    },
+    iconWrap: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.primarySoft,
+    },
+    textWrap: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
+    },
+    title: {
+      color: c.text,
+      fontSize: 15.5,
+      fontWeight: '800',
+    },
+    hint: {
+      color: c.textMuted,
+      fontSize: 12,
+      lineHeight: 17,
+    },
+  });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { MapMarker } from '@/lib/discovery';
 import type { Coordinates } from '@/lib/location';
 
 // Leaflet + OpenStreetMap inside a WebView: no Google Maps SDK, no API key, no billing,
@@ -14,10 +15,30 @@ const MAP_HTML = `<!DOCTYPE html>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <style>
   html, body, #map { height: 100%; margin: 0; padding: 0; background: #e8eef3; }
-  .pin { width: 20px; height: 20px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.45); }
+  .pin { width: 20px; height: 20px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.45); box-sizing: border-box; }
   .pin-driver { width: 24px; height: 24px; border: 3px solid #ffffff; box-shadow: 0 0 0 3px rgba(231,111,81,0.35), 0 2px 6px rgba(0,0,0,0.45); }
+  .marker { width: 27px; height: 27px; border-radius: 50%; border: 2px solid #ffffff; box-sizing: border-box; display: flex; align-items: center; justify-content: center; color: #ffffff; font: 800 11px system-ui, -apple-system, sans-serif; box-shadow: 0 2px 7px rgba(0,0,0,0.42); }
+  .marker-driver { background: #1f8a70; }
+  .marker-demand { width: 31px; height: 31px; border-radius: 16px; background: #d97706; box-shadow: 0 0 0 4px rgba(217,119,6,0.24), 0 2px 7px rgba(0,0,0,0.42); }
+  .marker-pickup { background: #0f766e; }
+  .marker-customer { background: #2563eb; }
   #fallback { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; padding: 20px; text-align: center; font: 14px system-ui, sans-serif; color: #334155; background: #e8eef3; }
   .leaflet-control-attribution { font-size: 10px; }
+  body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.86) contrast(0.9); }
+  body.dark #map { background: #10141a; }
+  body.dark #fallback { background: #10141a; color: #cbd5e1; }
+  body.dark .leaflet-control-attribution { background: rgba(8,10,14,0.78); color: #cbd5e1; }
+  body.dark .leaflet-control-attribution a { color: #5eead4; }
+  body.dark .leaflet-bar a { background: #1c1f26; color: #e2e8f0; border-bottom-color: #2b303a; }
+  body.dark .leaflet-bar a:hover { background: #262b35; }
+  body.dark .pin-pickup { background: #2dd4bf !important; }
+  body.dark .pin-drop { background: #cbd5e1 !important; }
+  body.dark .pin-driver { background: #fb923c !important; }
+  body.dark .pin-customer { background: #60a5fa !important; }
+  body.dark .marker-driver { background: #5eead4; color: #042f2e; }
+  body.dark .marker-pickup { background: #2dd4bf; color: #042f2e; }
+  body.dark .marker-demand { background: #f59e0b; color: #0b1220; }
+  body.dark .marker-customer { background: #60a5fa; color: #0b1220; }
 </style>
 </head>
 <body>
@@ -43,12 +64,30 @@ const MAP_HTML = `<!DOCTYPE html>
     attribution: '&copy; OpenStreetMap contributors'
   }).addTo(map);
 
-  function pin(color, driver) {
+  function pin(color, driver, kind) {
+    var kindClass = kind ? ' pin-' + kind : '';
     return L.divIcon({
       className: '',
-      html: '<div class="pin' + (driver ? ' pin-driver' : '') + '" style="background:' + color + '"></div>',
+      html: '<div class="pin' + (driver ? ' pin-driver' : '') + kindClass + '" style="background:' + color + '"></div>',
       iconSize: driver ? [24, 24] : [20, 20],
       iconAnchor: driver ? [12, 24] : [10, 20]
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+    });
+  }
+
+  function markerIcon(kind, label) {
+    var fallback = kind === 'driver' ? 'D' : kind === 'demand' ? 'D' : kind === 'pickup' ? 'P' : 'C';
+    var text = escapeHtml(label || fallback).slice(0, 2);
+    return L.divIcon({
+      className: '',
+      html: '<div class="marker marker-' + escapeHtml(kind) + '">' + text + '</div>',
+      iconSize: kind === 'demand' ? [31, 31] : [27, 27],
+      iconAnchor: kind === 'demand' ? [15, 15] : [13, 13]
     });
   }
 
@@ -57,6 +96,7 @@ const MAP_HTML = `<!DOCTYPE html>
   var driverMarker = null;
   var customerMarker = null;
   var routeLine = null;
+  var markersLayer = L.layerGroup().addTo(map);
   var lastFitToken = null;
 
   map.on('click', function (event) {
@@ -72,6 +112,10 @@ const MAP_HTML = `<!DOCTYPE html>
   window.__update = function (state) {
     try {
       state = state || {};
+      document.body.classList.toggle('dark', Boolean(state.dark));
+      var mapEl = document.getElementById('map');
+      if (mapEl && state.mapBackground) mapEl.style.background = state.mapBackground;
+
       var center = state.center;
       var pickupPoint = state.pickup || center;
       var pickupAt = toPoint(pickupPoint);
@@ -84,13 +128,28 @@ const MAP_HTML = `<!DOCTYPE html>
       if (driverAt) points.push(driverAt);
       if (customerAt) points.push(customerAt);
 
+      markersLayer.clearLayers();
+      var markers = Array.isArray(state.markers) ? state.markers : [];
+      for (var i = 0; i < markers.length; i += 1) {
+        var marker = markers[i];
+        var at = toPoint(marker);
+        if (!at) continue;
+        var kind = marker.kind || 'pickup';
+        L.marker(at, {
+          icon: markerIcon(kind, marker.label),
+          title: marker.label || kind,
+          zIndexOffset: kind === 'demand' ? 300 : kind === 'driver' ? 400 : 200
+        }).addTo(markersLayer);
+        if (state.fitMarkers !== false) points.push(at);
+      }
+
       if (pickupAt) {
-        if (!pickupMarker) pickupMarker = L.marker(pickupAt, { icon: pin('#1f8a70'), title: 'Pickup' }).addTo(map);
+        if (!pickupMarker) pickupMarker = L.marker(pickupAt, { icon: pin('#1f8a70', false, 'pickup'), title: 'Pickup' }).addTo(map);
         else pickupMarker.setLatLng(pickupAt);
       }
 
       if (dropAt) {
-        if (!dropMarker) dropMarker = L.marker(dropAt, { icon: pin('#264653'), title: 'Drop-off' }).addTo(map);
+        if (!dropMarker) dropMarker = L.marker(dropAt, { icon: pin('#264653', false, 'drop'), title: 'Drop-off' }).addTo(map);
         else dropMarker.setLatLng(dropAt);
       } else if (dropMarker) {
         map.removeLayer(dropMarker);
@@ -98,7 +157,7 @@ const MAP_HTML = `<!DOCTYPE html>
       }
 
       if (driverAt) {
-        if (!driverMarker) driverMarker = L.marker(driverAt, { icon: pin('#e76f51', true), title: 'Driver', zIndexOffset: 500 }).addTo(map);
+        if (!driverMarker) driverMarker = L.marker(driverAt, { icon: pin('#e76f51', true, 'driver'), title: 'Driver', zIndexOffset: 500 }).addTo(map);
         else driverMarker.setLatLng(driverAt);
       } else if (driverMarker) {
         map.removeLayer(driverMarker);
@@ -106,7 +165,7 @@ const MAP_HTML = `<!DOCTYPE html>
       }
 
       if (customerAt) {
-        if (!customerMarker) customerMarker = L.marker(customerAt, { icon: pin('#2563eb'), title: 'Customer' }).addTo(map);
+        if (!customerMarker) customerMarker = L.marker(customerAt, { icon: pin('#2563eb', false, 'customer'), title: 'Customer' }).addTo(map);
         else customerMarker.setLatLng(customerAt);
       } else if (customerMarker) {
         map.removeLayer(customerMarker);
@@ -115,15 +174,19 @@ const MAP_HTML = `<!DOCTYPE html>
 
       if (state.route && state.route.length > 1) {
         var line = state.route.map(function (point) { return [point.latitude, point.longitude]; });
-        if (!routeLine) routeLine = L.polyline(line, { color: '#1f8a70', weight: 4 }).addTo(map);
-        else routeLine.setLatLngs(line);
+        var routeColor = state.dark ? '#5eead4' : '#1f8a70';
+        if (!routeLine) routeLine = L.polyline(line, { color: routeColor, weight: 4 }).addTo(map);
+        else {
+          routeLine.setLatLngs(line);
+          routeLine.setStyle({ color: routeColor });
+        }
       } else if (routeLine) {
         map.removeLayer(routeLine);
         routeLine = null;
       }
 
       var fitToken = state.fitToken === undefined || state.fitToken === null
-        ? JSON.stringify({ pickup: pickupAt, drop: dropAt, driver: driverAt, customer: customerAt })
+        ? JSON.stringify({ pickup: pickupAt, drop: dropAt, driver: driverAt, customer: customerAt, markers: markers.map(function (m) { return m.id; }) })
         : String(state.fitToken);
       var shouldFit = Boolean(state.fit) && fitToken !== lastFitToken && points.length > 0;
       if (shouldFit) {
@@ -161,13 +224,20 @@ type Props = {
   customer?: Coordinates;
   drop?: Coordinates;
   route?: Coordinates[];
-  /** Fit all supplied points into view. Defaults to true when a drop point is present. */
+  /** Generic discovery markers (drivers, demand pins, pending pickups). */
+  markers?: MapMarker[];
+  /** Fit marker positions into view. Defaults to true when markers are present. */
+  fitMarkers?: boolean;
+  /** Fit all supplied points into view. Defaults to true when a drop point or markers are present. */
   fit?: boolean;
   /** Change this token to trigger another fit (e.g. first driver location). */
   fitToken?: string;
   /** Keep the viewport centred on `center` as it changes. Defaults to true when there is no drop. */
   recenter?: boolean;
   onPress?: (location: Coordinates) => void;
+  /** Use dark map tiles/background for Midnight Drive and Royal Dusk. */
+  mapDark?: boolean;
+  mapBackground?: string;
 };
 
 export function MapView({
@@ -177,14 +247,27 @@ export function MapView({
   customer,
   drop,
   route,
+  markers,
+  fitMarkers,
   fit,
   fitToken,
   recenter,
   onPress,
+  mapDark,
+  mapBackground,
 }: Props) {
   const webRef = useRef<WebView>(null);
   const readyRef = useRef(false);
   const lastPayloadRef = useRef('');
+
+  const cleanMarkers = (markers ?? []).map(marker => ({
+    id: marker.id,
+    latitude: marker.latitude,
+    longitude: marker.longitude,
+    kind: marker.kind,
+    label: marker.label,
+  }));
+  const hasMarkers = cleanMarkers.length > 0;
 
   const payload = JSON.stringify({
     center,
@@ -193,9 +276,13 @@ export function MapView({
     customer: customer || null,
     drop: drop || null,
     route: route && route.length > 1 ? route : null,
-    fit: fit ?? Boolean(drop),
+    markers: cleanMarkers,
+    fitMarkers: fitMarkers ?? true,
+    fit: fit ?? (Boolean(drop) || hasMarkers),
     fitToken: fitToken ?? null,
     recenter: recenter ?? !drop,
+    dark: Boolean(mapDark),
+    mapBackground: mapBackground ?? '#e8eef3',
   });
 
   const send = useCallback(() => {
@@ -230,8 +317,9 @@ export function MapView({
     }
   }, [onPress, send]);
 
+  const background = mapBackground ?? '#e8eef3';
   return (
-    <View style={{ flex: 1, backgroundColor: '#e8eef3' }}>
+    <View style={{ flex: 1, backgroundColor: background }}>
       <WebView
         ref={webRef}
         source={{ html: MAP_HTML, baseUrl: 'https://deraride.local' }}
@@ -240,7 +328,7 @@ export function MapView({
         domStorageEnabled
         setSupportMultipleWindows={false}
         mixedContentMode="always"
-        style={{ flex: 1, backgroundColor: '#e8eef3' }}
+        style={{ flex: 1, backgroundColor: background }}
         onLoadEnd={() => {
           readyRef.current = true;
           send();

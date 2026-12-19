@@ -1,21 +1,62 @@
 import { Stack } from 'expo-router';
+import * as NavigationBar from 'expo-navigation-bar';
 import { useEffect } from 'react';
-import { Text, View } from 'react-native';
+import { Platform, StatusBar, Text, View } from 'react-native';
 import { RideStatusAlerts } from '@/components/RideStatusAlerts';
 import { UpdatePrompt } from '@/components/UpdatePrompt';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { supabaseConfigError } from '@/lib/supabase';
+import { ThemeProvider, useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 import { useDebugStore } from '@/store/debugStore';
 import { useSoundStore } from '@/store/soundStore';
 
-export default function Layout() {
+function ThemedRoot() {
+  const { colors, isDark } = useTheme();
   const initialize = useAuthStore(s => s.initialize);
   const hydrateDebug = useDebugStore(s => s.hydrate);
   const hydrateSound = useSoundStore(s => s.hydrate);
+
   useEffect(() => { void hydrateDebug(); }, [hydrateDebug]);
   useEffect(() => { void hydrateSound(); }, [hydrateSound]);
   useEffect(() => { if (!supabaseConfigError) void initialize(); }, [initialize, supabaseConfigError]);
-  if (supabaseConfigError) return <View style={{ flex: 1, justifyContent: 'center', padding: 28, gap: 10, backgroundColor: '#f8fafc' }}><Text style={{ fontSize: 22, fontWeight: '800' }}>Dera Ride needs configuration</Text><Text>{supabaseConfigError}</Text></View>;
-  return <SafeAreaProvider><Stack screenOptions={{ headerShown: false }} /><RideStatusAlerts /><UpdatePrompt /></SafeAreaProvider>;
+
+  // Match Android navigation-bar icons to the active light/dark theme.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    void NavigationBar.setButtonStyleAsync(isDark ? 'light' : 'dark').catch(() => {});
+    void NavigationBar.setBackgroundColorAsync(colors.background).catch(() => {});
+  }, [colors.background, isDark]);
+
+  if (supabaseConfigError) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', padding: 28, gap: 10, backgroundColor: colors.background }}>
+        <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text }}>Dera Ride needs configuration</Text>
+        <Text style={{ color: colors.textMuted }}>{supabaseConfigError}</Text>
+      </View>
+    );
+  }
+
+  return (
+    <>
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor="transparent"
+        translucent
+      />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
+      <RideStatusAlerts />
+      <UpdatePrompt />
+    </>
+  );
+}
+
+export default function Layout() {
+  return (
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <ThemedRoot />
+      </ThemeProvider>
+    </SafeAreaProvider>
+  );
 }

@@ -33,6 +33,7 @@ import { RideContactCard } from './RideContactCard';
 import { RideLiveMiniMap } from './RideLiveMiniMap';
 import { VoiceBubble } from './VoiceBubble';
 import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
+import { useTheme } from '@/lib/theme';
 import { withRetry } from '@/lib/network';
 import {
   ensureRealtimeAuth,
@@ -111,6 +112,7 @@ function uuidV4() {
 
 export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; title?: string }) {
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   const user = useAuthStore(s => s.session?.user);
 
   const [messages, setMessages] = useState<Message[]>([]);
@@ -489,7 +491,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
   const canSend = Boolean(text.trim()) && !sending;
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#f5f6f8' }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View
         style={{
           height: headerHeight,
@@ -498,7 +500,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
           flexDirection: 'row',
           alignItems: 'center',
           gap: 4,
-          backgroundColor: '#1f8a70',
+          backgroundColor: colors.primary,
         }}
       >
         <Pressable
@@ -508,11 +510,11 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
           accessibilityLabel="Back"
           style={{ padding: 8 }}
         >
-          <Ionicons name="chevron-back" size={26} color="#ffffff" />
+          <Ionicons name="chevron-back" size={26} color={colors.onPrimary} />
         </Pressable>
         <Text
           numberOfLines={1}
-          style={{ flex: 1, color: '#ffffff', fontSize: 17, fontWeight: '700' }}
+          style={{ flex: 1, color: colors.onPrimary, fontSize: 17, fontWeight: '700' }}
         >
           {title}
         </Text>
@@ -540,7 +542,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
       >
         {loading ? (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <ActivityIndicator color="#1f8a70" />
+            <ActivityIndicator color={colors.primary} />
           </View>
         ) : (
           <FlatList
@@ -566,7 +568,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
             }}
             ListEmptyComponent={
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-                <Text style={{ color: '#64748b', fontSize: 15, textAlign: 'center' }}>
+                <Text style={{ color: colors.textMuted, fontSize: 15, textAlign: 'center' }}>
                   No messages yet — say hi!
                 </Text>
               </View>
@@ -594,23 +596,23 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
           style={{
             paddingHorizontal: 16,
             paddingVertical: 5,
-            backgroundColor: '#eef2f6',
+            backgroundColor: colors.surface,
             borderTopWidth: StyleSheet.hairlineWidth,
-            borderTopColor: '#d1d5db',
+            borderTopColor: colors.border,
           }}
         >
-          <Text style={{ color: '#64748b', fontSize: 11, textAlign: 'center' }}>
+          <Text style={{ color: colors.textMuted, fontSize: 11, textAlign: 'center' }}>
             Chats are automatically deleted 7 days after the ride ends.
           </Text>
         </View>
 
         {Boolean(loadError) && (
-          <Text style={{ color: '#b91c1c', paddingHorizontal: 16, paddingBottom: 6, fontSize: 13 }}>
+          <Text style={{ color: colors.danger, paddingHorizontal: 16, paddingBottom: 6, fontSize: 13 }}>
             Could not load messages: {loadError}
           </Text>
         )}
         {Boolean(sendError) && (
-          <Text style={{ color: '#b91c1c', paddingHorizontal: 16, paddingBottom: 6, fontSize: 13 }}>
+          <Text style={{ color: colors.danger, paddingHorizontal: 16, paddingBottom: 6, fontSize: 13 }}>
             Could not send: {sendError}
           </Text>
         )}
@@ -624,20 +626,20 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
             paddingTop: 8,
             paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 8),
             borderTopWidth: StyleSheet.hairlineWidth,
-            borderTopColor: '#d1d5db',
-            backgroundColor: '#ffffff',
+            borderTopColor: colors.border,
+            backgroundColor: colors.card,
           }}
         >
           {recording ? (
             <>
               <View
-                style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#dc2626', marginBottom: 16 }}
+                style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.danger, marginBottom: 16 }}
               />
               <Text
                 style={{
                   minWidth: 44,
                   marginBottom: 12,
-                  color: '#0f172a',
+                  color: colors.text,
                   fontSize: 15,
                   fontWeight: '600',
                   fontVariant: ['tabular-nums'],
@@ -645,7 +647,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
               >
                 {formatDuration(recorderState.durationMillis / 1000)}
               </Text>
-              <Text style={{ flex: 1, marginBottom: 12, color: '#64748b', fontSize: 14 }}>
+              <Text style={{ flex: 1, marginBottom: 12, color: colors.textMuted, fontSize: 14 }}>
                 Recording voice message…
               </Text>
               <Pressable
@@ -659,10 +661,10 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
                   borderRadius: 21,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: '#fee2e2',
+                  backgroundColor: colors.dangerSoft,
                 }}
               >
-                <Ionicons name="trash-outline" size={19} color="#b91c1c" />
+                <Ionicons name="trash-outline" size={19} color={colors.danger} />
               </Pressable>
               <Pressable
                 onPress={() => void stopRecording('send')}
@@ -675,10 +677,10 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
                   borderRadius: 21,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: '#1f8a70',
+                  backgroundColor: colors.primary,
                 }}
               >
-                <Ionicons name="checkmark" size={22} color="#ffffff" />
+                <Ionicons name="checkmark" size={22} color={colors.onPrimary} />
               </Pressable>
             </>
           ) : (
@@ -687,7 +689,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
                 value={text}
                 onChangeText={setText}
                 placeholder="Message"
-                placeholderTextColor="#94a3b8"
+                placeholderTextColor={colors.textMuted}
                 multiline
                 maxLength={2000}
                 accessibilityLabel="Message"
@@ -699,8 +701,8 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
                   paddingTop: 10,
                   paddingBottom: 10,
                   borderRadius: 21,
-                  backgroundColor: '#f1f5f9',
-                  color: '#0f172a',
+                  backgroundColor: colors.inputBg,
+                  color: colors.text,
                   fontSize: 16,
                 }}
               />
@@ -708,7 +710,7 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
                 <View
                   style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center' }}
                 >
-                  <ActivityIndicator color="#1f8a70" />
+                  <ActivityIndicator color={colors.primary} />
                 </View>
               ) : (
                 <Pressable
@@ -723,13 +725,23 @@ export function RideChat({ rideId, title = 'Ride chat' }: { rideId: string; titl
                     borderRadius: 21,
                     alignItems: 'center',
                     justifyContent: 'center',
-                    backgroundColor: canSend ? '#1f8a70' : sending ? '#cbd5e1' : '#e2f2ee',
+                    backgroundColor: canSend
+                      ? colors.primary
+                      : sending
+                        ? colors.border
+                        : colors.primarySoft,
                   }}
                 >
                   <Ionicons
                     name={canSend ? 'send' : 'mic'}
                     size={canSend ? 19 : 20}
-                    color={canSend || sending ? '#ffffff' : '#1f8a70'}
+                    color={
+                      canSend
+                        ? colors.onPrimary
+                        : sending
+                          ? colors.textMuted
+                          : colors.primary
+                    }
                   />
                 </Pressable>
               )}

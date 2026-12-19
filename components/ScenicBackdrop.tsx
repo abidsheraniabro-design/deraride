@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
 import { ImageBackground, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useTheme } from '@/lib/theme';
 
 const HILLS = require('../assets/images/hills-bg.jpg');
 
-/** Full-screen scenic mountain-valley backdrop with a readable dark gradient. */
+/** Full-screen scenic mountain-valley backdrop with a theme-aware readable gradient. */
 export function ScenicBackdrop({
   children,
   style,
@@ -14,14 +15,15 @@ export function ScenicBackdrop({
   style?: StyleProp<ViewStyle>;
   dim?: 'dark' | 'soft';
 }) {
+  const { colors } = useTheme();
+  const gradient =
+    dim === 'dark'
+      ? [...colors.heroGradient]
+      : [colors.heroGradient[0].replace(/[\d.]+\)$/, '0.18)'), colors.heroGradient[1], colors.heroGradient[2]];
   return (
     <ImageBackground source={HILLS} resizeMode="cover" style={[styles.fill, style]}>
       <LinearGradient
-        colors={
-          dim === 'dark'
-            ? ['rgba(3,18,16,0.42)', 'rgba(3,24,21,0.66)', 'rgba(2,14,12,0.90)']
-            : ['rgba(3,18,16,0.18)', 'rgba(3,24,21,0.42)', 'rgba(2,14,12,0.72)']
-        }
+        colors={gradient as [string, string, string]}
         locations={[0, 0.45, 1]}
         style={StyleSheet.absoluteFill}
       />
@@ -38,11 +40,12 @@ export function ScenicHero({
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
+  const { colors } = useTheme();
   return (
-    <View style={[styles.hero, style]}>
+    <View style={[styles.hero, { backgroundColor: colors.primary }, style]}>
       <ImageBackground source={HILLS} resizeMode="cover" style={styles.fill}>
         <LinearGradient
-          colors={['rgba(4,28,24,0.38)', 'rgba(4,34,29,0.72)', 'rgba(4,28,24,0.90)']}
+          colors={[...colors.heroGradient] as [string, string, string]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
@@ -62,6 +65,5 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderBottomLeftRadius: 26,
     borderBottomRightRadius: 26,
-    backgroundColor: '#0b2f29',
   },
 });

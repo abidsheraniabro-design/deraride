@@ -1,5 +1,5 @@
 import { devLog } from '@/lib/logger';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -14,9 +14,12 @@ import {
   View,
   findNodeHandle,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
 import { RealtimeDebugSettings } from '@/components/RealtimeDebugSettings';
+import { ThemePicker } from '@/components/ThemePicker';
 import { UpdateSection } from '@/components/UpdateSection';
 import { signOut } from '@/lib/auth';
 import { isValidPakistaniMobile, normalizePhoneInput } from '@/lib/contact';
@@ -24,6 +27,7 @@ import { compressImageFile, readCompressedBase64, uploadBase64Image } from '@/li
 import { describeError, withRetry } from '@/lib/network';
 import { choosePhotoSource, pickPhoto } from '@/lib/photoPicker';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 
 type FailureStage =
@@ -34,9 +38,12 @@ type FailureStage =
   | 'Profile save failed';
 
 export default function Profile() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { setup } = useLocalSearchParams<{ setup?: string }>();
   const profile = useAuthStore(s => s.profile);
   const insets = useSafeAreaInsets();
+  const tabSpace = useTabBarSpace();
   const scrollRef = useRef<ScrollView>(null);
   const phoneRef = useRef<TextInput>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -202,149 +209,447 @@ export default function Profile() {
 
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1 }}
+      style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={0}
     >
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 30, gap: 12 }}
+        style={styles.screen}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 18, paddingBottom: (isSetup ? insets.bottom + 30 : tabSpace + 26) },
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         onScrollBeginDrag={Keyboard.dismiss}
+        showsVerticalScrollIndicator={false}
       >
-        <Text style={{ fontSize: 28, fontWeight: '800' }}>
-          {isSetup ? 'Complete your profile' : 'Profile'}
-        </Text>
-      {isSetup && (
-        <Text style={{ color: '#475569', fontSize: 13 }}>
-          Your phone number and photo are shared with your driver so they can reach you and recognise you at pickup. Both are required before booking.
-        </Text>
-      )}
-
-      {avatar ? (
-        <Image source={{ uri: avatar }} style={styles.avatar} />
-      ) : (
-        <View style={[styles.avatar, styles.avatarEmpty]}>
-          <Text style={{ color: '#64748b', fontSize: 12, textAlign: 'center' }}>No profile{'\n'}photo</Text>
+        <View style={styles.headerRow}>
+          {!isSetup ? (
+            <View style={styles.avatarSmallWrap}>
+              {avatar ? (
+                <Image source={{ uri: avatar }} style={styles.avatarSmall} />
+              ) : (
+                <Ionicons name="person" size={20} color={colors.primary} />
+              )}
+            </View>
+          ) : null}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.kicker}>DERA RIDE · CUSTOMER</Text>
+            <Text style={styles.title}>{isSetup ? 'Complete your profile' : 'Profile & Settings'}</Text>
+          </View>
         </View>
-      )}
-      <Pressable
-        onPress={choosePhoto}
-        disabled={busy}
-        accessibilityRole="button"
-        accessibilityLabel={avatar ? 'Change profile photo' : 'Add profile photo'}
-        style={{ padding: 14, backgroundColor: '#e2e8f0', borderRadius: 9, opacity: busy ? 0.7 : 1 }}
-      >
-        <Text style={{ textAlign: 'center', fontWeight: '600' }}>
-          {busy && stage && stage !== 'Saving profile…'
-            ? stage
-            : avatar
-              ? 'Change Profile Photo (Camera / Gallery)'
-              : 'Add Profile Photo (Camera / Gallery) *'}
-        </Text>
-      </Pressable>
-      {Boolean(photoNote) && <Text style={{ color: '#1f8a70', fontSize: 12 }}>{photoNote}</Text>}
 
-      {Boolean(errorMessage) && (
-        <View
-          style={{
-            padding: 12,
-            borderRadius: 9,
-            backgroundColor: '#fee2e2',
-            borderWidth: 1,
-            borderColor: '#fecaca',
-          }}
-        >
-          <Text style={{ color: '#991b1b', fontWeight: '700', marginBottom: 4 }}>
-            Photo / profile update failed
+        {isSetup && (
+          <Text style={styles.setupHint}>
+            Your phone number and photo are shared with your driver so they can reach you and
+            recognise you at pickup. Both are required before booking.
           </Text>
-          <Text selectable style={{ color: '#991b1b' }}>
-            {errorMessage}
+        )}
+
+        {!isSetup ? (
+          <View style={styles.quickLinks}>
+            <Pressable
+              onPress={() => router.push('/(customer)/history')}
+              accessibilityRole="button"
+              accessibilityLabel="Open ride history"
+              style={styles.quickLink}
+            >
+              <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
+                <Ionicons name="time-outline" size={20} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.quickTitle}>Ride history</Text>
+                <Text style={styles.quickHint}>Completed and cancelled rides</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+            </Pressable>
+            <View style={styles.quickDivider} />
+            <Pressable
+              onPress={() => router.push('/(customer)/discovery')}
+              accessibilityRole="button"
+              accessibilityLabel="Find nearby drivers"
+              style={styles.quickLink}
+            >
+              <View style={[styles.quickIcon, { backgroundColor: colors.accentSoft }]}>
+                <Ionicons name="car-sport-outline" size={20} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.quickTitle}>Drivers near you</Text>
+                <Text style={styles.quickHint}>Online drivers and their cars</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.profileCard}>
+          <View style={styles.profileTopRow}>
+            {avatar ? (
+              <Image source={{ uri: avatar }} style={styles.avatar} />
+            ) : (
+              <View style={[styles.avatar, styles.avatarEmpty]}>
+                <Ionicons name="person-outline" size={30} color={colors.textMuted} />
+                <Text style={styles.avatarEmptyText}>No photo</Text>
+              </View>
+            )}
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={styles.name}>
+                {profile?.full_name?.trim() || 'Dera Ride customer'}
+              </Text>
+              <Text numberOfLines={1} style={styles.phoneLabel}>
+                {profile?.phone?.trim() || 'No phone added yet'}
+              </Text>
+              <View style={styles.roleBadge}>
+                <Ionicons name="shield-checkmark-outline" size={12} color={colors.primary} />
+                <Text style={styles.roleBadgeText}>Customer account</Text>
+              </View>
+            </View>
+          </View>
+
+          <Pressable
+            onPress={choosePhoto}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel={avatar ? 'Change profile photo' : 'Add profile photo'}
+            style={[styles.photoBtn, busy && styles.disabled]}
+          >
+            <Ionicons name="camera-outline" size={17} color={colors.primary} />
+            <Text style={styles.photoBtnText}>
+              {busy && stage && stage !== 'Saving profile…'
+                ? stage
+                : avatar
+                  ? 'Change Profile Photo (Camera / Gallery)'
+                  : 'Add Profile Photo (Camera / Gallery) *'}
+            </Text>
+          </Pressable>
+          {Boolean(photoNote) && <Text style={styles.photoNote}>{photoNote}</Text>}
+
+          {Boolean(errorMessage) && (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorTitle}>Photo / profile update failed</Text>
+              <Text selectable style={styles.errorText}>
+                {errorMessage}
+              </Text>
+            </View>
+          )}
+
+          <Text style={styles.label}>Phone number *</Text>
+          <TextInput
+            ref={phoneRef}
+            value={phone}
+            onChangeText={value => {
+              setPhone(value);
+              if (!phoneTouched && value.length > 0) setPhoneTouched(true);
+            }}
+            onFocus={scrollPhoneAboveKeyboard}
+            onBlur={() => setPhoneTouched(true)}
+            placeholder="03XXXXXXXXX or +92XXXXXXXXXX"
+            placeholderTextColor={colors.textMuted}
+            keyboardType="phone-pad"
+            autoComplete="tel"
+            style={[
+              styles.input,
+              phoneTouched && !phoneValid && styles.inputInvalid,
+            ]}
+          />
+          <Text style={[styles.helper, phoneTouched && !phoneValid && { color: colors.danger }]}>
+            {phoneTouched && !phoneValid
+              ? 'Enter a valid Pakistani mobile number (03XXXXXXXXX or +92XXXXXXXXXX).'
+              : 'Pakistani mobile format: 03XXXXXXXXX or +92XXXXXXXXXX.'}
           </Text>
+
+          <Pressable
+            onPress={() => void save()}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel={isSetup ? 'Save and continue' : 'Save profile'}
+            style={[styles.saveBtn, busy && styles.disabled]}
+          >
+            <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
+            <Text style={styles.saveBtnText}>
+              {busy && stage === 'Saving profile…'
+                ? 'Saving profile…'
+                : isSetup
+                  ? 'Save & continue'
+                  : 'Save profile'}
+            </Text>
+          </Pressable>
         </View>
-      )}
 
-      <Text style={{ fontWeight: '700', color: '#0f172a' }}>Phone number *</Text>
-      <TextInput
-        ref={phoneRef}
-        value={phone}
-        onChangeText={value => {
-          setPhone(value);
-          if (!phoneTouched && value.length > 0) setPhoneTouched(true);
-        }}
-        onFocus={scrollPhoneAboveKeyboard}
-        onBlur={() => setPhoneTouched(true)}
-        placeholder="03XXXXXXXXX or +92XXXXXXXXXX"
-        keyboardType="phone-pad"
-        autoComplete="tel"
-        style={[
-          styles.input,
-          phoneTouched && !phoneValid && styles.inputInvalid,
-        ]}
-      />
-      <Text style={{ color: phoneTouched && !phoneValid ? '#b91c1c' : '#64748b', fontSize: 12 }}>
-        {phoneTouched && !phoneValid
-          ? 'Enter a valid Pakistani mobile number (03XXXXXXXXX or +92XXXXXXXXXX).'
-          : 'Pakistani mobile format: 03XXXXXXXXX or +92XXXXXXXXXX.'}
-      </Text>
+        {!isSetup ? (
+          <>
+            <ThemePicker />
+            <UpdateSection />
+            <RealtimeDebugSettings />
 
-      <Pressable
-        onPress={() => void save()}
-        disabled={busy}
-        style={{
-          padding: 14,
-          backgroundColor: '#1f8a70',
-          borderRadius: 9,
-          opacity: busy ? 0.7 : 1,
-          marginTop: 4,
-        }}
-      >
-        <Text style={{ color: 'white', textAlign: 'center', fontWeight: '700' }}>
-          {busy && stage === 'Saving profile…'
-            ? 'Saving profile…'
-            : isSetup
-              ? 'Save & continue'
-              : 'Save profile'}
-        </Text>
-      </Pressable>
-
-      <UpdateSection />
-      <RealtimeDebugSettings />
-
-      <Pressable
-        onPress={async () => {
-          await signOut();
-          router.replace('/(auth)/login');
-        }}
-        style={{ padding: 14, backgroundColor: '#e76f51', borderRadius: 9 }}
-      >
-        <Text style={{ color: 'white', textAlign: 'center' }}>Sign out</Text>
-      </Pressable>
+            <Pressable
+              onPress={async () => {
+                await signOut();
+                router.replace('/(auth)/login');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Sign out"
+              style={styles.signOutBtn}
+            >
+              <Ionicons name="log-out-outline" size={17} color={colors.danger} />
+              <Text style={styles.signOutText}>Sign out</Text>
+            </Pressable>
+          </>
+        ) : null}
       </ScrollView>
+
+      {!isSetup ? <BottomTabBar role="customer" active="profile" /> : null}
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
-  avatar: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: '#e2e8f0',
-  },
-  avatarEmpty: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    padding: 12,
-    borderRadius: 9,
-    backgroundColor: '#ffffff',
-  },
-  inputInvalid: {
-    borderColor: '#dc2626',
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    flex: {
+      flex: 1,
+      backgroundColor: c.background,
+    },
+    screen: {
+      flex: 1,
+      backgroundColor: c.background,
+    },
+    content: {
+      paddingHorizontal: 18,
+      gap: 14,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+    },
+    avatarSmallWrap: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.primarySoft,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    avatarSmall: {
+      width: '100%',
+      height: '100%',
+    },
+    kicker: {
+      color: c.primary,
+      fontSize: 10,
+      fontWeight: '900',
+      letterSpacing: 1,
+    },
+    title: {
+      color: c.text,
+      fontSize: 26,
+      fontWeight: '900',
+      letterSpacing: -0.5,
+      marginTop: 2,
+    },
+    setupHint: {
+      color: c.textMuted,
+      fontSize: 13,
+      lineHeight: 19,
+    },
+    quickLinks: {
+      backgroundColor: c.card,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: c.border,
+      paddingHorizontal: 12,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.06,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 2,
+    },
+    quickLink: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+      paddingVertical: 12,
+    },
+    quickIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    quickTitle: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    quickHint: {
+      color: c.textMuted,
+      fontSize: 11.5,
+      marginTop: 2,
+    },
+    quickDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: c.border,
+    },
+    profileCard: {
+      backgroundColor: c.card,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 15,
+      gap: 10,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.07,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 5 },
+      elevation: 3,
+    },
+    profileTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 13,
+    },
+    avatar: {
+      width: 78,
+      height: 78,
+      borderRadius: 39,
+      backgroundColor: c.primarySoft,
+    },
+    avatarEmpty: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 2,
+    },
+    avatarEmptyText: {
+      color: c.textMuted,
+      fontSize: 10.5,
+    },
+    name: {
+      color: c.text,
+      fontSize: 19,
+      fontWeight: '900',
+    },
+    phoneLabel: {
+      color: c.textMuted,
+      fontSize: 13,
+      marginTop: 2,
+    },
+    roleBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: 4,
+      backgroundColor: c.primarySoft,
+      borderRadius: 9,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      marginTop: 6,
+    },
+    roleBadgeText: {
+      color: c.primary,
+      fontSize: 10.5,
+      fontWeight: '800',
+    },
+    photoBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      padding: 13,
+      backgroundColor: c.primarySoft,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    photoBtnText: {
+      color: c.primary,
+      textAlign: 'center',
+      fontWeight: '800',
+      fontSize: 13,
+    },
+    photoNote: {
+      color: c.success,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    errorBox: {
+      padding: 12,
+      borderRadius: 12,
+      backgroundColor: c.dangerSoft,
+      borderWidth: 1,
+      borderColor: c.danger,
+    },
+    errorTitle: {
+      color: c.danger,
+      fontWeight: '800',
+      marginBottom: 4,
+    },
+    errorText: {
+      color: c.danger,
+      fontSize: 12.5,
+      lineHeight: 18,
+    },
+    label: {
+      fontWeight: '800',
+      color: c.text,
+      fontSize: 13,
+      marginTop: 2,
+    },
+    input: {
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 12,
+      borderRadius: 12,
+      backgroundColor: c.inputBg,
+      color: c.text,
+      fontSize: 15,
+    },
+    inputInvalid: {
+      borderColor: c.danger,
+    },
+    helper: {
+      color: c.textMuted,
+      fontSize: 12,
+      marginTop: -4,
+    },
+    saveBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      padding: 14,
+      backgroundColor: c.primary,
+      borderRadius: 14,
+      marginTop: 4,
+    },
+    saveBtnText: {
+      color: c.onPrimary,
+      textAlign: 'center',
+      fontWeight: '800',
+      fontSize: 14.5,
+    },
+    disabled: {
+      opacity: 0.65,
+    },
+    signOutBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      padding: 14,
+      backgroundColor: c.dangerSoft,
+      borderWidth: 1,
+      borderColor: c.danger,
+      borderRadius: 14,
+    },
+    signOutText: {
+      color: c.danger,
+      fontWeight: '800',
+      fontSize: 14,
+    },
+  });

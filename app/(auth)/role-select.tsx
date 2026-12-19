@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,9 +21,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CustomerNeonIcon, DriverNeonIcon } from '@/components/NeonRoleIcons';
 import { ScenicBackdrop } from '@/components/ScenicBackdrop';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 
 type Role = 'customer' | 'driver';
+type Styles = ReturnType<typeof createStyles>;
 
 function RoleCard({
   selected,
@@ -31,15 +33,21 @@ function RoleCard({
   title,
   subtitle,
   onPress,
+  styles,
+  colors,
 }: {
   selected: boolean;
   role: Role;
   title: string;
   subtitle: string;
   onPress: () => void;
+  styles: Styles;
+  colors: ReturnType<typeof useTheme>['colors'];
 }) {
   const scale = useRef(new Animated.Value(1)).current;
   const customer = role === 'customer';
+  const selectedColor = customer ? colors.accent : colors.warning;
+  const selectedFg = customer ? colors.onAccent : colors.onWarning;
 
   function animate(toValue: number) {
     Animated.spring(scale, {
@@ -55,7 +63,7 @@ function RoleCard({
       style={[
         styles.roleCardWrap,
         selected && {
-          shadowColor: customer ? '#22d3ee' : '#ff5a3c',
+          shadowColor: selectedColor,
           shadowOpacity: 0.6,
           shadowRadius: 18,
           shadowOffset: { width: 0, height: 0 },
@@ -79,11 +87,11 @@ function RoleCard({
         <LinearGradient
           pointerEvents="none"
           colors={
-            selected
+            (selected
               ? customer
-                ? ['rgba(34, 211, 238, 0.30)', 'rgba(10, 38, 36, 0.82)']
-                : ['rgba(255, 90, 60, 0.30)', 'rgba(42, 14, 14, 0.84)']
-              : ['rgba(255, 255, 255, 0.16)', 'rgba(8, 26, 23, 0.68)']
+                ? [colors.accentSoft, colors.card]
+                : [colors.warningSoft, colors.card]
+              : [colors.cardGradient[0], colors.cardGradient[1]]) as [string, string]
           }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
@@ -100,12 +108,12 @@ function RoleCard({
           style={[
             styles.radioDot,
             selected && {
-              backgroundColor: customer ? '#22d3ee' : '#ff5a3c',
-              borderColor: customer ? '#cffafe' : '#fee2e2',
+              backgroundColor: selectedColor,
+              borderColor: colors.card,
             },
           ]}
         >
-          {selected ? <Ionicons name="checkmark" size={15} color="#042f2e" /> : null}
+          {selected ? <Ionicons name="checkmark" size={15} color={selectedFg} /> : null}
         </View>
       </Pressable>
     </Animated.View>
@@ -113,6 +121,8 @@ function RoleCard({
 }
 
 export default function RoleSelect() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const session = useAuthStore(s => s.session);
   const loading = useAuthStore(s => s.loading);
   const insets = useSafeAreaInsets();
@@ -146,7 +156,7 @@ export default function RoleSelect() {
     return (
       <ScenicBackdrop>
         <View style={styles.loadingWrap}>
-          <ActivityIndicator color="#5eead4" size="large" />
+          <ActivityIndicator color={colors.accent} size="large" />
           <Text style={styles.loadingText}>Restoring your session…</Text>
         </View>
       </ScenicBackdrop>
@@ -219,7 +229,7 @@ export default function RoleSelect() {
               onChangeText={setName}
               onFocus={scrollNameAboveKeyboard}
               placeholder="Full name"
-              placeholderTextColor="rgba(226, 255, 248, 0.55)"
+              placeholderTextColor={colors.textMuted}
               autoCapitalize="words"
               returnKeyType="done"
               style={styles.input}
@@ -232,6 +242,8 @@ export default function RoleSelect() {
                 title="Customer"
                 subtitle="Book a ride & negotiate in chat"
                 onPress={() => setRole('customer')}
+                styles={styles}
+                colors={colors}
               />
               <RoleCard
                 selected={role === 'driver'}
@@ -239,6 +251,8 @@ export default function RoleSelect() {
                 title="Driver"
                 subtitle="Go online, accept rides & earn"
                 onPress={() => setRole('driver')}
+                styles={styles}
+                colors={colors}
               />
             </View>
 
@@ -254,20 +268,20 @@ export default function RoleSelect() {
               ]}
             >
               <LinearGradient
-                colors={['#34d3b7', '#1f8a70', '#0f766e']}
+                colors={[...colors.buttonGradient] as [string, string, string]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.continueBtn}
               >
                 <Text style={styles.continueText}>{busy ? 'Saving…' : 'Continue'}</Text>
-                <Ionicons name="arrow-forward" size={18} color="#ffffff" />
+                <Ionicons name="arrow-forward" size={18} color={colors.onPrimary} />
               </LinearGradient>
             </Pressable>
           </View>
 
           <View style={styles.footer}>
             <Text style={styles.footerName}>Developed by Abid Sherani</Text>
-            <Text style={styles.footerVersion}>Dera Ride v1.0.18</Text>
+            <Text style={styles.footerVersion}>Dera Ride v1.0.19</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -275,202 +289,203 @@ export default function RoleSelect() {
   );
 }
 
-const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  loadingWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  loadingText: {
-    color: '#ccfbf1',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  scroll: {
-    flexGrow: 1,
-    paddingHorizontal: 18,
-    justifyContent: 'center',
-  },
-  headingWrap: {
-    marginBottom: 16,
-    gap: 7,
-  },
-  kicker: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(6, 24, 21, 0.55)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(94, 234, 212, 0.4)',
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  kickerDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#5eead4',
-  },
-  kickerText: {
-    color: '#ccfbf1',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.9,
-  },
-  title: {
-    color: '#ffffff',
-    fontSize: 30,
-    lineHeight: 35,
-    fontWeight: '900',
-    letterSpacing: -0.6,
-  },
-  subtitle: {
-    color: 'rgba(226, 255, 248, 0.85)',
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: '500',
-  },
-  card: {
-    backgroundColor: 'rgba(6, 24, 21, 0.58)',
-    borderRadius: 28,
-    borderWidth: 1,
-    borderColor: 'rgba(94, 234, 212, 0.25)',
-    padding: 16,
-    gap: 12,
-    shadowColor: '#000000',
-    shadowOpacity: 0.32,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 10,
-  },
-  inputLabel: {
-    color: 'rgba(226, 255, 248, 0.82)',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: 'rgba(94, 234, 212, 0.35)',
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    color: '#ffffff',
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    borderRadius: 14,
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  roleGrid: {
-    gap: 12,
-    marginTop: 2,
-  },
-  roleCardWrap: {
-    borderRadius: 24,
-  },
-  roleCard: {
-    overflow: 'hidden',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    borderRadius: 24,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
-    paddingHorizontal: 12,
-    paddingVertical: 14,
-    minHeight: 132,
-  },
-  roleCardCustomer: {
-    borderColor: 'rgba(103, 232, 249, 0.95)',
-  },
-  roleCardDriver: {
-    borderColor: 'rgba(255, 122, 89, 0.95)',
-  },
-  roleIconHalo: {
-    width: 104,
-    height: 104,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  roleTextWrap: {
-    flex: 1,
-    minWidth: 0,
-    gap: 5,
-  },
-  roleTitle: {
-    color: '#ffffff',
-    fontSize: 23,
-    fontWeight: '900',
-    letterSpacing: -0.3,
-  },
-  roleSubtitle: {
-    color: 'rgba(226, 255, 248, 0.86)',
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: '500',
-  },
-  radioDot: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: 'rgba(255, 255, 255, 0.4)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.18)',
-  },
-  continueWrap: {
-    marginTop: 4,
-    borderRadius: 17,
-    shadowColor: '#2dd4bf',
-    shadowOpacity: 0.4,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 7,
-  },
-  continueBtn: {
-    minHeight: 54,
-    borderRadius: 17,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-  },
-  continueText: {
-    textAlign: 'center',
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 16,
-  },
-  pressed: {
-    transform: [{ scale: 0.985 }],
-    opacity: 0.92,
-  },
-  disabled: {
-    opacity: 0.7,
-  },
-  footer: {
-    marginTop: 18,
-    alignItems: 'center',
-    gap: 2,
-  },
-  footerName: {
-    color: 'rgba(255, 255, 255, 0.9)',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  footerVersion: {
-    color: 'rgba(226, 255, 248, 0.68)',
-    fontSize: 11.5,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    flex: {
+      flex: 1,
+    },
+    loadingWrap: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 12,
+    },
+    loadingText: {
+      color: '#ccfbf1',
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    scroll: {
+      flexGrow: 1,
+      paddingHorizontal: 18,
+      justifyContent: 'center',
+    },
+    headingWrap: {
+      marginBottom: 16,
+      gap: 7,
+    },
+    kicker: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: c.card,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      borderRadius: 14,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    kickerDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: c.accent,
+    },
+    kickerText: {
+      color: c.text,
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.9,
+    },
+    title: {
+      color: '#ffffff',
+      fontSize: 30,
+      lineHeight: 35,
+      fontWeight: '900',
+      letterSpacing: -0.6,
+    },
+    subtitle: {
+      color: 'rgba(226, 255, 248, 0.85)',
+      fontSize: 14,
+      lineHeight: 20,
+      fontWeight: '500',
+    },
+    card: {
+      backgroundColor: c.card,
+      borderRadius: 28,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 16,
+      gap: 12,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.32,
+      shadowRadius: 20,
+      shadowOffset: { width: 0, height: 10 },
+      elevation: 10,
+    },
+    inputLabel: {
+      color: c.textMuted,
+      fontSize: 12,
+      fontWeight: '800',
+      letterSpacing: 0.5,
+      textTransform: 'uppercase',
+    },
+    input: {
+      borderWidth: 1,
+      borderColor: c.border,
+      backgroundColor: c.inputBg,
+      color: c.text,
+      paddingHorizontal: 14,
+      paddingVertical: 13,
+      borderRadius: 14,
+      fontSize: 16,
+      fontWeight: '600',
+    },
+    roleGrid: {
+      gap: 12,
+      marginTop: 2,
+    },
+    roleCardWrap: {
+      borderRadius: 24,
+    },
+    roleCard: {
+      overflow: 'hidden',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      borderRadius: 24,
+      borderWidth: 1.5,
+      borderColor: c.border,
+      paddingHorizontal: 12,
+      paddingVertical: 14,
+      minHeight: 132,
+    },
+    roleCardCustomer: {
+      borderColor: c.accent,
+    },
+    roleCardDriver: {
+      borderColor: c.warning,
+    },
+    roleIconHalo: {
+      width: 104,
+      height: 104,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    roleTextWrap: {
+      flex: 1,
+      minWidth: 0,
+      gap: 5,
+    },
+    roleTitle: {
+      color: c.text,
+      fontSize: 23,
+      fontWeight: '900',
+      letterSpacing: -0.3,
+    },
+    roleSubtitle: {
+      color: c.textMuted,
+      fontSize: 13,
+      lineHeight: 18,
+      fontWeight: '500',
+    },
+    radioDot: {
+      position: 'absolute',
+      top: 12,
+      right: 12,
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      borderWidth: 2,
+      borderColor: c.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.overlay,
+    },
+    continueWrap: {
+      marginTop: 4,
+      borderRadius: 17,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.4,
+      shadowRadius: 14,
+      shadowOffset: { width: 0, height: 6 },
+      elevation: 7,
+    },
+    continueBtn: {
+      minHeight: 54,
+      borderRadius: 17,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingHorizontal: 18,
+    },
+    continueText: {
+      textAlign: 'center',
+      color: c.onPrimary,
+      fontWeight: '800',
+      fontSize: 16,
+    },
+    pressed: {
+      transform: [{ scale: 0.985 }],
+      opacity: 0.92,
+    },
+    disabled: {
+      opacity: 0.7,
+    },
+    footer: {
+      marginTop: 18,
+      alignItems: 'center',
+      gap: 2,
+    },
+    footerName: {
+      color: 'rgba(255, 255, 255, 0.9)',
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    footerVersion: {
+      color: 'rgba(226, 255, 248, 0.68)',
+      fontSize: 11.5,
+    },
+  });

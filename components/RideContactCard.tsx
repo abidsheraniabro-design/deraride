@@ -14,6 +14,7 @@ import { cityFromAddress, getCachedCity } from '@/lib/geocoding';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { useRideLiveLocation } from '@/lib/rideLive';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 import { ImagePreviewModal } from './ImagePreviewModal';
 
@@ -57,6 +58,8 @@ const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
  * the driver, the car photo, model/colour and number plate.
  */
 export function RideContactCard({ rideId }: { rideId: string }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const [ride, setRide] = useState<RideRow | null>(null);
   const [profile, setProfile] = useState<OtherProfile | null>(null);
@@ -297,7 +300,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
             </Text>
 
             <View style={styles.metaRow}>
-              <Ionicons name="call-outline" size={13} color="#1f8a70" />
+              <Ionicons name="call-outline" size={13} color={colors.primary} />
               {phone ? (
                 <>
                   <Pressable
@@ -317,7 +320,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
                     accessibilityLabel={`WhatsApp ${displayName}`}
                     style={styles.waButton}
                   >
-                    <Ionicons name="logo-whatsapp" size={13} color="#15803d" />
+                    <Ionicons name="logo-whatsapp" size={13} color={colors.success} />
                   </Pressable>
                   <Pressable
                     onPress={() => void openExternalUrl(telUrl(phone), 'Call')}
@@ -326,7 +329,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
                     accessibilityLabel={`Call ${displayName}`}
                     style={styles.callButton}
                   >
-                    <Ionicons name="call" size={12} color="#ffffff" />
+                    <Ionicons name="call" size={12} color={colors.onPrimary} />
                     <Text style={styles.callButtonText}>Call</Text>
                   </Pressable>
                 </>
@@ -336,7 +339,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
             </View>
 
             <View style={styles.metaRow}>
-              <Ionicons name="location-outline" size={13} color="#1f8a70" />
+              <Ionicons name="location-outline" size={13} color={colors.primary} />
               <Text
                 numberOfLines={1}
                 style={[styles.metaText, showMutedLocation && styles.muted]}
@@ -365,7 +368,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
                   onError={() => setBrokenCarPhoto(carPhotoUrl)}
                 />
               ) : (
-                <Ionicons name="car-sport-outline" size={24} color="#94a3b8" />
+                <Ionicons name="car-sport-outline" size={24} color={colors.textMuted} />
               )}
             </Pressable>
 
@@ -394,188 +397,189 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    marginHorizontal: 12,
-    marginTop: 8,
-    marginBottom: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: 'rgba(31, 138, 112, 0.18)',
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    gap: 7,
-    shadowColor: '#0f766e',
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 4,
-  },
-  rolePill: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#e6fbf5',
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(31, 138, 112, 0.3)',
-  },
-  roleDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#2dd4bf',
-  },
-  rolePillText: {
-    color: '#0f766e',
-    fontSize: 9.5,
-    fontWeight: '900',
-    letterSpacing: 0.7,
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  avatarWrap: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    overflow: 'hidden',
-    backgroundColor: '#dff7f1',
-    borderWidth: 2,
-    borderColor: 'rgba(45, 212, 191, 0.8)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#2dd4bf',
-    shadowOpacity: 0.45,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 3,
-  },
-  avatar: {
-    width: 46,
-    height: 46,
-  },
-  avatarInitials: {
-    color: '#1f8a70',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  info: {
-    flex: 1,
-    minWidth: 0,
-  },
-  name: {
-    color: '#0f172a',
-    fontSize: 15.5,
-    fontWeight: '800',
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 2,
-  },
-  metaText: {
-    flexShrink: 1,
-    color: '#334155',
-    fontSize: 13,
-  },
-  phoneText: {
-    color: '#0f172a',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  muted: {
-    color: '#94a3b8',
-    fontWeight: '400',
-  },
-  waButton: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#dcfce7',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(21, 128, 61, 0.3)',
-  },
-  callButton: {
-    marginLeft: 'auto',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 15,
-    backgroundColor: '#0f766e',
-    shadowColor: '#0f766e',
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
-  },
-  callButtonText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  carRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#f0fdfa',
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(31, 138, 112, 0.22)',
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-  },
-  carThumbWrap: {
-    width: 60,
-    height: 40,
-    borderRadius: 9,
-    overflow: 'hidden',
-    backgroundColor: '#dff7f1',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  carThumb: {
-    width: 60,
-    height: 40,
-  },
-  carInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  carTitle: {
-    color: '#0f172a',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  plateRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 2,
-  },
-  plateLabel: {
-    color: '#64748b',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-  },
-  plate: {
-    flexShrink: 1,
-    color: '#1f8a70',
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    card: {
+      marginHorizontal: 12,
+      marginTop: 8,
+      marginBottom: 4,
+      backgroundColor: c.card,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: c.border,
+      paddingHorizontal: 13,
+      paddingVertical: 10,
+      gap: 7,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.1,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 5 },
+      elevation: 4,
+    },
+    rolePill: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: c.primarySoft,
+      borderRadius: 10,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    roleDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: c.accent,
+    },
+    rolePillText: {
+      color: c.primary,
+      fontSize: 9.5,
+      fontWeight: '900',
+      letterSpacing: 0.7,
+    },
+    topRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    avatarWrap: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      overflow: 'hidden',
+      backgroundColor: c.primarySoft,
+      borderWidth: 2,
+      borderColor: c.accent,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: c.accent,
+      shadowOpacity: 0.45,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 0 },
+      elevation: 3,
+    },
+    avatar: {
+      width: 46,
+      height: 46,
+    },
+    avatarInitials: {
+      color: c.primary,
+      fontSize: 17,
+      fontWeight: '800',
+    },
+    info: {
+      flex: 1,
+      minWidth: 0,
+    },
+    name: {
+      color: c.text,
+      fontSize: 15.5,
+      fontWeight: '800',
+    },
+    metaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginTop: 2,
+    },
+    metaText: {
+      flexShrink: 1,
+      color: c.text,
+      fontSize: 13,
+    },
+    phoneText: {
+      color: c.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    muted: {
+      color: c.textMuted,
+      fontWeight: '400',
+    },
+    waButton: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.primarySoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    callButton: {
+      marginLeft: 'auto',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: 15,
+      backgroundColor: c.primary,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.3,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 3 },
+      elevation: 2,
+    },
+    callButtonText: {
+      color: c.onPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    carRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: c.surface,
+      borderRadius: 14,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+    },
+    carThumbWrap: {
+      width: 60,
+      height: 40,
+      borderRadius: 9,
+      overflow: 'hidden',
+      backgroundColor: c.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    carThumb: {
+      width: 60,
+      height: 40,
+    },
+    carInfo: {
+      flex: 1,
+      minWidth: 0,
+    },
+    carTitle: {
+      color: c.text,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    plateRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginTop: 2,
+    },
+    plateLabel: {
+      color: c.textMuted,
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 0.6,
+      textTransform: 'uppercase',
+    },
+    plate: {
+      flexShrink: 1,
+      color: c.primary,
+      fontSize: 13,
+      fontWeight: '800',
+      letterSpacing: 0.4,
+    },
+  });

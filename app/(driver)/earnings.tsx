@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
-import { useAuthStore } from '@/store/authStore';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
+import { useAuthStore } from '@/store/authStore';
 import type { Ride } from '@/store/rideStore';
 
 function fareValue(ride: Ride) {
@@ -15,6 +16,8 @@ function fareValue(ride: Ride) {
 }
 
 export default function Earnings() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const [rides, setRides] = useState<Ride[]>([]);
   useEffect(() => {
@@ -57,17 +60,18 @@ export default function Earnings() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, padding: 18, backgroundColor: '#f8fafc' },
-  title: { fontSize: 28, fontWeight: '800', color: '#0f172a' },
-  total: { fontSize: 22, marginVertical: 12, color: '#1f8a70', fontWeight: '800' },
-  hint: { color: '#64748b', fontSize: 12, lineHeight: 17, marginBottom: 10 },
-  row: {
-    padding: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e2e8f0',
-    gap: 2,
-  },
-  rowTitle: { color: '#0f172a', fontWeight: '700' },
-  rowSub: { color: '#475569', fontSize: 12.5 },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    screen: { flex: 1, padding: 18, backgroundColor: c.background },
+    title: { fontSize: 28, fontWeight: '800', color: c.text },
+    total: { fontSize: 22, marginVertical: 12, color: c.primary, fontWeight: '800' },
+    hint: { color: c.textMuted, fontSize: 12, lineHeight: 17, marginBottom: 10 },
+    row: {
+      padding: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: c.border,
+      gap: 2,
+    },
+    rowTitle: { color: c.text, fontWeight: '700' },
+    rowSub: { color: c.textMuted, fontSize: 12.5 },
+  });

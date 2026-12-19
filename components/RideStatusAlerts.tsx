@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,6 +8,7 @@ import { notifyLocal } from '@/lib/notify';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { isRideRecentlyCancelled } from '@/lib/rideSession';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 
 type RideAlertRow = {
@@ -40,6 +41,8 @@ function driverLabel(name?: string | null) {
  * modal on completion; other screens get a "Rate ride" action.
  */
 export function RideStatusAlerts() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const profile = useAuthStore(s => s.profile);
   const pathname = usePathname();
@@ -231,7 +234,7 @@ export function RideStatusAlerts() {
         <View style={styles.backdrop}>
           <View style={styles.card}>
             <View style={styles.iconCircle}>
-              <Ionicons name={icon} size={28} color="#1f8a70" />
+              <Ionicons name={icon} size={28} color={colors.primary} />
             </View>
             <Text style={styles.title}>{alert?.title}</Text>
             <Text style={styles.body}>{alert?.body}</Text>
@@ -276,67 +279,68 @@ export function RideStatusAlerts() {
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 24,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
-  },
-  card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 20,
-    alignItems: 'center',
-  },
-  iconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#eef7f4',
-    marginBottom: 10,
-  },
-  title: {
-    color: '#0f172a',
-    fontSize: 20,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  body: {
-    color: '#475569',
-    fontSize: 13.5,
-    lineHeight: 19,
-    textAlign: 'center',
-    marginTop: 6,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 18,
-    width: '100%',
-  },
-  button: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  primary: {
-    backgroundColor: '#1f8a70',
-  },
-  primaryText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  secondary: {
-    backgroundColor: '#eef2f6',
-  },
-  secondaryText: {
-    color: '#0f172a',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      justifyContent: 'center',
+      padding: 24,
+      backgroundColor: c.overlay,
+    },
+    card: {
+      backgroundColor: c.card,
+      borderRadius: 20,
+      padding: 20,
+      alignItems: 'center',
+    },
+    iconCircle: {
+      width: 56,
+      height: 56,
+      borderRadius: 28,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.primarySoft,
+      marginBottom: 10,
+    },
+    title: {
+      color: c.text,
+      fontSize: 20,
+      fontWeight: '800',
+      textAlign: 'center',
+    },
+    body: {
+      color: c.textMuted,
+      fontSize: 13.5,
+      lineHeight: 19,
+      textAlign: 'center',
+      marginTop: 6,
+    },
+    actions: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 18,
+      width: '100%',
+    },
+    button: {
+      flex: 1,
+      paddingVertical: 12,
+      borderRadius: 12,
+      alignItems: 'center',
+    },
+    primary: {
+      backgroundColor: c.primary,
+    },
+    primaryText: {
+      color: c.onPrimary,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    secondary: {
+      backgroundColor: c.background,
+    },
+    secondaryText: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+  });

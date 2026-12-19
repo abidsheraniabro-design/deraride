@@ -1,5 +1,5 @@
 import { devLog } from '@/lib/logger';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,10 +15,13 @@ import { RideCard } from '@/components/RideCard';
 import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
 import { notifyRideCancelled } from '@/lib/rideSession';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 import type { Ride } from '@/store/rideStore';
 
 export default function History() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const [rides, setRides] = useState<Ride[]>([]);
   const [loading, setLoading] = useState(true);
@@ -99,14 +102,14 @@ export default function History() {
           accessibilityLabel="Go back"
           style={styles.backBtn}
         >
-          <Ionicons name="chevron-back" size={22} color="#0f172a" />
+          <Ionicons name="chevron-back" size={22} color={colors.text} />
         </Pressable>
         <Text style={styles.title}>Ride history</Text>
       </View>
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator color="#1f8a70" />
+          <ActivityIndicator color={colors.primary} />
         </View>
       ) : (
         <FlatList
@@ -137,7 +140,7 @@ export default function History() {
                       accessibilityLabel="Open active ride, track and chat"
                       style={[styles.actionBtn, styles.openBtn]}
                     >
-                      <Ionicons name="navigate-outline" size={15} color="#ffffff" />
+                      <Ionicons name="navigate-outline" size={15} color={colors.onPrimary} />
                       <Text style={styles.openBtnText}>Continue · Track & Chat</Text>
                     </Pressable>
                     <Pressable
@@ -162,78 +165,79 @@ export default function History() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    padding: 16,
-    backgroundColor: '#f8fafc',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 14,
-  },
-  backBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#eef2f6',
-  },
-  title: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  list: {
-    paddingBottom: 30,
-  },
-  empty: {
-    color: '#64748b',
-    fontSize: 14,
-  },
-  row: {
-    gap: 6,
-    marginBottom: 10,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  openBtn: {
-    flex: 1,
-    backgroundColor: '#1f8a70',
-  },
-  openBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  cancelBtn: {
-    backgroundColor: '#fee2e2',
-  },
-  cancelBtnText: {
-    color: '#b91c1c',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    screen: {
+      flex: 1,
+      padding: 16,
+      backgroundColor: c.background,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginBottom: 14,
+    },
+    backBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.surface,
+    },
+    title: {
+      fontSize: 26,
+      fontWeight: '800',
+      color: c.text,
+    },
+    center: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    list: {
+      paddingBottom: 30,
+    },
+    empty: {
+      color: c.textMuted,
+      fontSize: 14,
+    },
+    row: {
+      gap: 6,
+      marginBottom: 10,
+    },
+    actions: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    actionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      borderRadius: 10,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+    },
+    openBtn: {
+      flex: 1,
+      backgroundColor: c.primary,
+    },
+    openBtnText: {
+      color: c.onPrimary,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    cancelBtn: {
+      backgroundColor: c.dangerSoft,
+    },
+    cancelBtnText: {
+      color: c.danger,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    disabled: {
+      opacity: 0.6,
+    },
+  });

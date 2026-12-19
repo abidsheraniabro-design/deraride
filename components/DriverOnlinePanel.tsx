@@ -27,6 +27,7 @@ import {
 } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 import type { Ride } from '@/store/rideStore';
 
 type CustomerProfile = {
@@ -96,6 +97,8 @@ export function DriverOnlinePanel({
   onRelease,
   onSaveFare,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollView>(null);
   const fareRef = useRef<TextInput>(null);
@@ -256,7 +259,7 @@ export function DriverOnlinePanel({
               accessibilityLabel="Close driver panel"
               style={styles.closeBtn}
             >
-              <Ionicons name="close" size={20} color="#475569" />
+              <Ionicons name="close" size={20} color={colors.textMuted} />
             </Pressable>
           </View>
 
@@ -296,7 +299,7 @@ export function DriverOnlinePanel({
                       {activeCustomerName}
                     </Text>
                     <View style={styles.phoneRow}>
-                      <Ionicons name="call-outline" size={13} color="#1f8a70" />
+                      <Ionicons name="call-outline" size={13} color={colors.primary} />
                       {activePhone ? (
                         <>
                           <Text numberOfLines={1} style={styles.phoneText}>
@@ -308,7 +311,7 @@ export function DriverOnlinePanel({
                             accessibilityLabel={`Call ${activeCustomerName}`}
                             style={styles.callBtn}
                           >
-                            <Ionicons name="call" size={11} color="#ffffff" />
+                            <Ionicons name="call" size={11} color={colors.onPrimary} />
                             <Text style={styles.callBtnText}>Call</Text>
                           </Pressable>
                           <Pressable
@@ -319,7 +322,7 @@ export function DriverOnlinePanel({
                             accessibilityLabel={`WhatsApp ${activeCustomerName}`}
                             style={styles.waBtn}
                           >
-                            <Ionicons name="logo-whatsapp" size={13} color="#15803d" />
+                            <Ionicons name="logo-whatsapp" size={13} color={colors.success} />
                             <Text style={styles.waBtnText}>WhatsApp</Text>
                           </Pressable>
                         </>
@@ -332,7 +335,7 @@ export function DriverOnlinePanel({
 
                 <View style={styles.placeBox}>
                   <View style={styles.placeRow}>
-                    <View style={[styles.dot, { backgroundColor: '#1f8a70' }]} />
+                    <View style={[styles.dot, { backgroundColor: colors.primary }]} />
                     <View style={styles.placeBody}>
                       <Text style={styles.placeLabel}>Pickup</Text>
                       <Text style={styles.placeText}>
@@ -343,7 +346,7 @@ export function DriverOnlinePanel({
                   </View>
                   <View style={styles.placeDivider} />
                   <View style={styles.placeRow}>
-                    <View style={[styles.dot, { backgroundColor: '#264653' }]} />
+                    <View style={[styles.dot, { backgroundColor: colors.textMuted }]} />
                     <View style={styles.placeBody}>
                       <Text style={styles.placeLabel}>Drop / Destination</Text>
                       <Text style={styles.placeText}>
@@ -368,7 +371,7 @@ export function DriverOnlinePanel({
                     onFocus={scrollFareAboveKeyboard}
                     keyboardType="numeric"
                     placeholder="Agreed fare (PKR)"
-                    placeholderTextColor="#94a3b8"
+                    placeholderTextColor={colors.textMuted}
                     style={styles.agreeInput}
                     accessibilityLabel="Agreed fare in Pakistani rupees"
                   />
@@ -380,7 +383,7 @@ export function DriverOnlinePanel({
                     style={[styles.agreeBtn, savingFare && styles.disabled]}
                   >
                     {savingFare ? (
-                      <ActivityIndicator color="#ffffff" size="small" />
+                      <ActivityIndicator color={colors.onPrimary} size="small" />
                     ) : (
                       <Text style={styles.agreeBtnText}>Save</Text>
                     )}
@@ -396,7 +399,7 @@ export function DriverOnlinePanel({
                     style={[styles.primaryBtn, updating && styles.disabled]}
                   >
                     {updating ? (
-                      <ActivityIndicator color="#ffffff" size="small" />
+                      <ActivityIndicator color={colors.onPrimary} size="small" />
                     ) : (
                       <Text style={styles.primaryBtnText}>
                         {ADVANCE_LABEL[activeRide.status] || 'Update ride'}
@@ -409,7 +412,7 @@ export function DriverOnlinePanel({
                     accessibilityLabel="Open full ride screen"
                     style={styles.secondaryBtn}
                   >
-                    <Ionicons name="map-outline" size={15} color="#1f8a70" />
+                    <Ionicons name="map-outline" size={15} color={colors.primary} />
                     <Text style={styles.secondaryBtnText}>Open Ride</Text>
                   </Pressable>
                 </View>
@@ -421,7 +424,7 @@ export function DriverOnlinePanel({
                     accessibilityLabel="Chat with customer"
                     style={styles.secondaryBtn}
                   >
-                    <Ionicons name="chatbubbles-outline" size={15} color="#1f8a70" />
+                    <Ionicons name="chatbubbles-outline" size={15} color={colors.primary} />
                     <Text style={styles.secondaryBtnText}>Chat</Text>
                   </Pressable>
                   <Pressable
@@ -488,13 +491,13 @@ export function DriverOnlinePanel({
                       <View style={styles.requestBadges}>
                         {skipped ? (
                           <View style={styles.skippedBadge}>
-                            <Ionicons name="eye-off-outline" size={11} color="#64748b" />
+                            <Ionicons name="eye-off-outline" size={11} color={colors.textMuted} />
                             <Text style={styles.skippedBadgeText}>Skipped</Text>
                           </View>
                         ) : null}
                         {outOfRange ? (
                           <View style={styles.rangeBadge}>
-                            <Ionicons name="warning-outline" size={11} color="#b45309" />
+                            <Ionicons name="warning-outline" size={11} color={colors.warning} />
                             <Text style={styles.rangeBadgeText}>Out of range</Text>
                           </View>
                         ) : null}
@@ -537,7 +540,7 @@ export function DriverOnlinePanel({
                         accessibilityLabel="Chat with customer to negotiate"
                         style={[styles.smallBtn, styles.chatBtn]}
                       >
-                        <Ionicons name="chatbubbles-outline" size={14} color="#1f8a70" />
+                        <Ionicons name="chatbubbles-outline" size={14} color={colors.primary} />
                         <Text style={styles.chatBtnText}>Chat</Text>
                       </Pressable>
                       <Pressable
@@ -546,7 +549,7 @@ export function DriverOnlinePanel({
                         accessibilityLabel="Hide or skip this request for 3 minutes"
                         style={[styles.smallBtn, styles.hideBtn]}
                       >
-                        <Ionicons name="eye-off-outline" size={14} color="#b91c1c" />
+                        <Ionicons name="eye-off-outline" size={14} color={colors.danger} />
                         <Text style={styles.hideBtnText}>{skipped ? 'Snoozed' : 'Hide'}</Text>
                       </Pressable>
                     </View>
@@ -569,441 +572,442 @@ const sharedStatusPill = {
   alignSelf: 'flex-start' as const,
 };
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-  },
-  sheet: {
-    backgroundColor: '#f6fbf9',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderTopWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.35)',
-    maxHeight: '92%',
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 8,
-  },
-  sheetTitle: {
-    color: '#0f172a',
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#f1f5f9',
-  },
-  sheetContent: {
-    paddingHorizontal: 18,
-    paddingBottom: 24,
-    gap: 12,
-  },
-  activeCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.45)',
-    padding: 13,
-    gap: 10,
-    shadowColor: '#0f766e',
-    shadowOpacity: 0.16,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 4,
-  },
-  activeTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  statusPill: {
-    ...sharedStatusPill,
-    backgroundColor: '#ccfbf1',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(45, 212, 191, 0.6)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 11,
-  },
-  statusPillText: {
-    color: '#1f8a70',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  customerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  avatarWrap: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#e2f2ee',
-  },
-  avatar: {
-    width: 46,
-    height: 46,
-  },
-  avatarInitials: {
-    color: '#1f8a70',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  customerInfo: {
-    flex: 1,
-    minWidth: 0,
-    gap: 3,
-  },
-  customerName: {
-    color: '#0f172a',
-    fontSize: 15.5,
-    fontWeight: '800',
-  },
-  phoneRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 5,
-  },
-  phoneText: {
-    color: '#0f172a',
-    fontSize: 12.5,
-    fontWeight: '600',
-  },
-  callBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#1f8a70',
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: 9,
-  },
-  callBtnText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  waBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#dcfce7',
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: 9,
-  },
-  waBtnText: {
-    color: '#15803d',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  placeBox: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-    paddingHorizontal: 11,
-  },
-  placeRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    paddingVertical: 8,
-  },
-  dot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    marginTop: 4,
-  },
-  placeBody: {
-    flex: 1,
-    minWidth: 0,
-    gap: 1,
-  },
-  placeLabel: {
-    color: '#64748b',
-    fontSize: 10.5,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  placeText: {
-    color: '#0f172a',
-    fontSize: 13.5,
-    fontWeight: '600',
-    lineHeight: 19,
-  },
-  placeDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: '#e2e8f0',
-  },
-  fareText: {
-    color: '#0f172a',
-    fontSize: 15.5,
-    fontWeight: '800',
-  },
-  agreeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  agreeInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    color: '#0f172a',
-    backgroundColor: '#ffffff',
-    fontSize: 14,
-  },
-  agreeBtn: {
-    backgroundColor: '#1f8a70',
-    borderRadius: 10,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    minWidth: 68,
-    alignItems: 'center',
-  },
-  agreeBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  activeActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  primaryBtn: {
-    flex: 1,
-    backgroundColor: '#1f8a70',
-    borderRadius: 10,
-    paddingVertical: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryBtnText: {
-    color: '#ffffff',
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  secondaryBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: '#eef7f4',
-    borderWidth: 1,
-    borderColor: '#1f8a70',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-  },
-  secondaryBtnText: {
-    color: '#1f8a70',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  cancelBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fee2e2',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-  },
-  cancelBtnText: {
-    color: '#b91c1c',
-    fontSize: 12.5,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  sectionTitle: {
-    color: '#0f172a',
-    fontSize: 16,
-    fontWeight: '800',
-    marginTop: 4,
-  },
-  requestCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(31, 138, 112, 0.16)',
-    padding: 13,
-    gap: 6,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
-  },
-  requestCardSkipped: {
-    borderColor: '#cbd5e1',
-    backgroundColor: '#f8fafc',
-  },
-  requestHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  requestBadges: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    justifyContent: 'flex-end',
-    gap: 4,
-    flexShrink: 1,
-  },
-  skippedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#e2e8f0',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#cbd5e1',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 9,
-  },
-  skippedBadgeText: {
-    color: '#475569',
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
-  requestNameRow: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  smallAvatar: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#e2f2ee',
-  },
-  smallAvatarText: {
-    color: '#1f8a70',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  requestName: {
-    color: '#0f172a',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  requestPhone: {
-    color: '#64748b',
-    fontSize: 11.5,
-  },
-  rangeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#fef3c7',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#fcd34d',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 9,
-  },
-  rangeBadgeText: {
-    color: '#b45309',
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
-  requestPlace: {
-    color: '#334155',
-    fontSize: 12.5,
-    lineHeight: 17,
-  },
-  requestPlaceLabel: {
-    color: '#0f172a',
-    fontWeight: '800',
-  },
-  requestMeta: {
-    color: '#64748b',
-    fontSize: 11.5,
-  },
-  requestActions: {
-    flexDirection: 'row',
-    gap: 6,
-    marginTop: 2,
-  },
-  acceptBtn: {
-    flex: 1,
-    backgroundColor: '#1f8a70',
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-  },
-  acceptBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  smallBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    borderRadius: 9,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderWidth: 1,
-  },
-  chatBtn: {
-    backgroundColor: '#eef7f4',
-    borderColor: '#1f8a70',
-  },
-  chatBtnText: {
-    color: '#1f8a70',
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  hideBtn: {
-    backgroundColor: '#fef2f2',
-    borderColor: '#fca5a5',
-  },
-  hideBtnText: {
-    color: '#b91c1c',
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  muted: {
-    color: '#64748b',
-    fontSize: 13,
-  },
-  footerHint: {
-    color: '#64748b',
-    fontSize: 11,
-    textAlign: 'center',
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      justifyContent: 'flex-end',
+      backgroundColor: c.overlay,
+    },
+    sheet: {
+      backgroundColor: c.background,
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      borderTopWidth: 1,
+      borderColor: c.border,
+      maxHeight: '92%',
+    },
+    sheetHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 18,
+      paddingTop: 16,
+      paddingBottom: 8,
+    },
+    sheetTitle: {
+      color: c.text,
+      fontSize: 20,
+      fontWeight: '800',
+    },
+    closeBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.card,
+    },
+    sheetContent: {
+      paddingHorizontal: 18,
+      paddingBottom: 24,
+      gap: 12,
+    },
+    activeCard: {
+      backgroundColor: c.card,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 13,
+      gap: 10,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.16,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 5 },
+      elevation: 4,
+    },
+    activeTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    statusPill: {
+      ...sharedStatusPill,
+      backgroundColor: c.primarySoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 11,
+    },
+    statusPillText: {
+      color: c.primary,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    customerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    avatarWrap: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      overflow: 'hidden',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.primarySoft,
+    },
+    avatar: {
+      width: 46,
+      height: 46,
+    },
+    avatarInitials: {
+      color: c.primary,
+      fontSize: 17,
+      fontWeight: '800',
+    },
+    customerInfo: {
+      flex: 1,
+      minWidth: 0,
+      gap: 3,
+    },
+    customerName: {
+      color: c.text,
+      fontSize: 15.5,
+      fontWeight: '800',
+    },
+    phoneRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 5,
+    },
+    phoneText: {
+      color: c.text,
+      fontSize: 12.5,
+      fontWeight: '600',
+    },
+    callBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: c.primary,
+      paddingHorizontal: 7,
+      paddingVertical: 4,
+      borderRadius: 9,
+    },
+    callBtnText: {
+      color: c.onPrimary,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    waBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: c.primarySoft,
+      paddingHorizontal: 7,
+      paddingVertical: 4,
+      borderRadius: 9,
+    },
+    waBtnText: {
+      color: c.success,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    placeBox: {
+      backgroundColor: c.surface,
+      borderRadius: 14,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      paddingHorizontal: 11,
+    },
+    placeRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+      paddingVertical: 8,
+    },
+    dot: {
+      width: 9,
+      height: 9,
+      borderRadius: 5,
+      marginTop: 4,
+    },
+    placeBody: {
+      flex: 1,
+      minWidth: 0,
+      gap: 1,
+    },
+    placeLabel: {
+      color: c.textMuted,
+      fontSize: 10.5,
+      fontWeight: '800',
+      textTransform: 'uppercase',
+      letterSpacing: 0.4,
+    },
+    placeText: {
+      color: c.text,
+      fontSize: 13.5,
+      fontWeight: '600',
+      lineHeight: 19,
+    },
+    placeDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: c.border,
+    },
+    fareText: {
+      color: c.text,
+      fontSize: 15.5,
+      fontWeight: '800',
+    },
+    agreeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    agreeInput: {
+      flex: 1,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      color: c.text,
+      backgroundColor: c.inputBg,
+      fontSize: 14,
+    },
+    agreeBtn: {
+      backgroundColor: c.primary,
+      borderRadius: 10,
+      paddingHorizontal: 15,
+      paddingVertical: 10,
+      minWidth: 68,
+      alignItems: 'center',
+    },
+    agreeBtnText: {
+      color: c.onPrimary,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    activeActions: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    primaryBtn: {
+      flex: 1,
+      backgroundColor: c.primary,
+      borderRadius: 10,
+      paddingVertical: 11,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    primaryBtnText: {
+      color: c.onPrimary,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    secondaryBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+      backgroundColor: c.primarySoft,
+      borderWidth: 1,
+      borderColor: c.primary,
+      borderRadius: 10,
+      paddingVertical: 10,
+      paddingHorizontal: 8,
+    },
+    secondaryBtnText: {
+      color: c.primary,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    cancelBtn: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.dangerSoft,
+      borderRadius: 10,
+      paddingVertical: 10,
+      paddingHorizontal: 8,
+    },
+    cancelBtnText: {
+      color: c.danger,
+      fontSize: 12.5,
+      fontWeight: '800',
+      textAlign: 'center',
+    },
+    sectionTitle: {
+      color: c.text,
+      fontSize: 16,
+      fontWeight: '800',
+      marginTop: 4,
+    },
+    requestCard: {
+      backgroundColor: c.card,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 13,
+      gap: 6,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.06,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 3 },
+      elevation: 2,
+    },
+    requestCardSkipped: {
+      borderColor: c.border,
+      backgroundColor: c.surface,
+    },
+    requestHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    requestBadges: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      justifyContent: 'flex-end',
+      gap: 4,
+      flexShrink: 1,
+    },
+    skippedBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: c.background,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      paddingHorizontal: 6,
+      paddingVertical: 3,
+      borderRadius: 9,
+    },
+    skippedBadgeText: {
+      color: c.textMuted,
+      fontSize: 10.5,
+      fontWeight: '800',
+    },
+    requestNameRow: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    smallAvatar: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.primarySoft,
+    },
+    smallAvatarText: {
+      color: c.primary,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    requestName: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    requestPhone: {
+      color: c.textMuted,
+      fontSize: 11.5,
+    },
+    rangeBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: c.warningSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.warning,
+      paddingHorizontal: 6,
+      paddingVertical: 3,
+      borderRadius: 9,
+    },
+    rangeBadgeText: {
+      color: c.warning,
+      fontSize: 10.5,
+      fontWeight: '800',
+    },
+    requestPlace: {
+      color: c.text,
+      fontSize: 12.5,
+      lineHeight: 17,
+    },
+    requestPlaceLabel: {
+      color: c.text,
+      fontWeight: '800',
+    },
+    requestMeta: {
+      color: c.textMuted,
+      fontSize: 11.5,
+    },
+    requestActions: {
+      flexDirection: 'row',
+      gap: 6,
+      marginTop: 2,
+    },
+    acceptBtn: {
+      flex: 1,
+      backgroundColor: c.primary,
+      borderRadius: 9,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 10,
+    },
+    acceptBtnText: {
+      color: c.onPrimary,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    smallBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+      borderRadius: 9,
+      paddingVertical: 9,
+      paddingHorizontal: 10,
+      borderWidth: 1,
+    },
+    chatBtn: {
+      backgroundColor: c.primarySoft,
+      borderColor: c.primary,
+    },
+    chatBtnText: {
+      color: c.primary,
+      fontSize: 12.5,
+      fontWeight: '800',
+    },
+    hideBtn: {
+      backgroundColor: c.dangerSoft,
+      borderColor: c.danger,
+    },
+    hideBtnText: {
+      color: c.danger,
+      fontSize: 12.5,
+      fontWeight: '800',
+    },
+    muted: {
+      color: c.textMuted,
+      fontSize: 13,
+    },
+    footerHint: {
+      color: c.textMuted,
+      fontSize: 11,
+      textAlign: 'center',
+    },
+    disabled: {
+      opacity: 0.6,
+    },
+  });

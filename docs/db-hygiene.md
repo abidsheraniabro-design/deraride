@@ -1,4 +1,4 @@
-# Dera Ride v1.0.17 — DB & Storage Hygiene Audit (v1.0.18 note)
+# Dera Ride v1.0.17 — DB & Storage Hygiene Audit (v1.0.18–v1.0.19 notes)
 
 Audit of `supabase/migrations/0001`–`0010` and the current mobile client
 (`app/`, `components/`, `lib/`, `hooks/`, `store/`, `scripts/`). No database
@@ -60,6 +60,7 @@ from information_schema.views
 where table_schema = 'public';
 
 -- v1.0.18 adds supabase/migrations/0010_booking_resilience.sql (replaces book_ride with stale-pending replacement)
+-- v1.0.19 adds supabase/migrations/0011_customer_presence.sql (opt-in coarse customer demand table with RLS, expiry index, Realtime publication and auto-cleanup of rows expired over an hour ago)
 
 -- Check whether legacy columns still hold data before dropping
 select count(*) filter (where image_url is not null) as messages_with_image_url,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StarRating } from './StarRating';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 
 type Props = {
@@ -36,6 +37,8 @@ export function RatingModal({
   onClose,
   onSubmitted,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const insets = useSafeAreaInsets();
   const [stars, setStars] = useState(0);
@@ -123,7 +126,7 @@ export function RatingModal({
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
             <View style={styles.headerRow}>
               <View style={styles.starCircle}>
-                <Ionicons name="star" size={22} color="#f4a261" />
+                <Ionicons name="star" size={22} color={colors.warning} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>
@@ -136,23 +139,23 @@ export function RatingModal({
                 </Text>
               </View>
               <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close rating">
-                <Ionicons name="close" size={22} color="#64748b" />
+                <Ionicons name="close" size={22} color={colors.textMuted} />
               </Pressable>
             </View>
 
             {checking ? (
               <View style={styles.centerRow}>
-                <ActivityIndicator color="#1f8a70" />
+                <ActivityIndicator color={colors.primary} />
                 <Text style={styles.muted}>Checking your rating…</Text>
               </View>
             ) : alreadyRated && !done ? (
               <View style={styles.doneBox}>
-                <Ionicons name="checkmark-circle" size={24} color="#1f8a70" />
+                <Ionicons name="checkmark-circle" size={24} color={colors.success} />
                 <Text style={styles.doneText}>You already rated this ride. Thank you!</Text>
               </View>
             ) : done ? (
               <View style={styles.doneBox}>
-                <Ionicons name="checkmark-circle" size={24} color="#1f8a70" />
+                <Ionicons name="checkmark-circle" size={24} color={colors.success} />
                 <Text style={styles.doneText}>Your {stars}-star review was saved.</Text>
               </View>
             ) : (
@@ -168,7 +171,7 @@ export function RatingModal({
                   value={comment}
                   onChangeText={setComment}
                   placeholder="Optional review — clean car, friendly driver…"
-                  placeholderTextColor="#94a3b8"
+                  placeholderTextColor={colors.textMuted}
                   multiline
                   maxLength={500}
                   style={styles.input}
@@ -182,7 +185,7 @@ export function RatingModal({
                   style={[styles.submitBtn, submitting && styles.disabled]}
                 >
                   {submitting ? (
-                    <ActivityIndicator color="#ffffff" />
+                    <ActivityIndicator color={colors.onPrimary} />
                   ) : (
                     <Text style={styles.submitText}>Submit review</Text>
                   )}
@@ -202,119 +205,121 @@ export function RatingModal({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 20,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
-  },
-  card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 18,
-    maxHeight: '88%',
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  starCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fff7ed',
-  },
-  title: {
-    color: '#0f172a',
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: '#64748b',
-    fontSize: 12.5,
-    lineHeight: 18,
-    marginTop: 2,
-  },
-  centerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 18,
-  },
-  muted: {
-    color: '#64748b',
-    fontSize: 13,
-  },
-  starsRow: {
-    marginTop: 16,
-    alignItems: 'center',
-  },
-  starsLabel: {
-    textAlign: 'center',
-    color: '#b45309',
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 2,
-  },
-  input: {
-    marginTop: 14,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    padding: 12,
-    minHeight: 80,
-    color: '#0f172a',
-    textAlignVertical: 'top',
-  },
-  error: {
-    color: '#b91c1c',
-    fontSize: 12.5,
-    marginTop: 8,
-  },
-  submitBtn: {
-    marginTop: 14,
-    backgroundColor: '#1f8a70',
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  disabled: {
-    opacity: 0.65,
-  },
-  submitText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  doneBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#eef7f4',
-    borderRadius: 12,
-    padding: 12,
-    marginTop: 16,
-  },
-  doneText: {
-    flex: 1,
-    color: '#14532d',
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  closeButton: {
-    marginTop: 14,
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: '#eef2f6',
-    alignItems: 'center',
-  },
-  closeButtonText: {
-    color: '#0f172a',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      justifyContent: 'center',
+      padding: 20,
+      backgroundColor: c.overlay,
+    },
+    card: {
+      backgroundColor: c.card,
+      borderRadius: 20,
+      padding: 18,
+      maxHeight: '88%',
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+    },
+    starCircle: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.warningSoft,
+    },
+    title: {
+      color: c.text,
+      fontSize: 20,
+      fontWeight: '800',
+    },
+    subtitle: {
+      color: c.textMuted,
+      fontSize: 12.5,
+      lineHeight: 18,
+      marginTop: 2,
+    },
+    centerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginTop: 18,
+    },
+    muted: {
+      color: c.textMuted,
+      fontSize: 13,
+    },
+    starsRow: {
+      marginTop: 16,
+      alignItems: 'center',
+    },
+    starsLabel: {
+      textAlign: 'center',
+      color: c.warning,
+      fontSize: 12,
+      fontWeight: '700',
+      marginTop: 2,
+    },
+    input: {
+      marginTop: 14,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: 10,
+      padding: 12,
+      minHeight: 80,
+      color: c.text,
+      backgroundColor: c.inputBg,
+      textAlignVertical: 'top',
+    },
+    error: {
+      color: c.danger,
+      fontSize: 12.5,
+      marginTop: 8,
+    },
+    submitBtn: {
+      marginTop: 14,
+      backgroundColor: c.primary,
+      borderRadius: 12,
+      paddingVertical: 14,
+      alignItems: 'center',
+    },
+    disabled: {
+      opacity: 0.65,
+    },
+    submitText: {
+      color: c.onPrimary,
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    doneBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: c.primarySoft,
+      borderRadius: 12,
+      padding: 12,
+      marginTop: 16,
+    },
+    doneText: {
+      flex: 1,
+      color: c.text,
+      fontSize: 13.5,
+      fontWeight: '600',
+    },
+    closeButton: {
+      marginTop: 14,
+      paddingVertical: 12,
+      borderRadius: 12,
+      backgroundColor: c.background,
+      alignItems: 'center',
+    },
+    closeButtonText: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+  });

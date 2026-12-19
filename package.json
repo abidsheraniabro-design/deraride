@@ -1,6 +1,6 @@
 {
   "name": "deraride",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -28,6 +28,7 @@
     "expo-linear-gradient": "~15.0.8",
     "expo-linking": "~8.0.12",
     "expo-location": "^19.0.0",
+    "expo-navigation-bar": "~5.0.10",
     "expo-notifications": "^0.32.0",
     "expo-router": "^6.0.0",
     "expo-splash-screen": "~31.0.13",

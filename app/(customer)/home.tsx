@@ -1,5 +1,5 @@
 import { devLog } from '@/lib/logger';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
@@ -8,15 +8,18 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
   findNodeHandle,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
 import { CustomerActiveRideCard } from '@/components/CustomerActiveRideCard';
 import { MapView } from '@/components/MapView';
 import { ScenicHero } from '@/components/ScenicBackdrop';
@@ -27,21 +30,35 @@ import {
 } from '@/components/LocationPicker';
 import { useCustomerActiveRide } from '@/hooks/useCustomerActiveRide';
 import { isValidPakistaniMobile, placeText } from '@/lib/contact';
+import {
+  CUSTOMER_PRESENCE_HEARTBEAT_MS,
+  CUSTOMER_PRESENCE_TTL_MS,
+  roundApprox,
+} from '@/lib/discovery';
 import { reverseGeocodeDetails } from '@/lib/geocoding';
 import { getCurrentLocation, type Coordinates } from '@/lib/location';
 import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
 import { subscribeRideCancelled } from '@/lib/rideSession';
 import { routeBetween } from '@/lib/routing';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 
 // Fallback map centre (Dera Murad Jamali) until GPS or a manual pickup is set.
 const DEFAULT_MAP_CENTER: Coordinates = { latitude: 28.5466, longitude: 68.2231 };
+const PRESENCE_STORAGE_KEY = '@deraride/customer-presence-enabled';
+
+function isCoordinateLabel(value: string) {
+  return /^lat\s*[-+]?\d/i.test(value.trim());
+}
 
 export default function Home() {
+  const { colors, isDark } = useTheme();
   const user = useAuthStore(s => s.session?.user);
   const profile = useAuthStore(s => s.profile);
   const insets = useSafeAreaInsets();
+  const tabSpace = useTabBarSpace();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [pickup, setPickup] = useState<PlaceValue>(EMPTY_PLACE);
   const [drop, setDrop] = useState<PlaceValue>(EMPTY_PLACE);
   const [mapTarget, setMapTarget] = useState<'pickup' | 'drop'>('drop');
@@ -53,11 +70,19 @@ export default function Home() {
   const [booking, setBooking] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [bookingNotice, setBookingNotice] = useState('');
+  const [presenceEnabled, setPresenceEnabled] = useState(false);
+  const [presenceBusy, setPresenceBusy] = useState(false);
+  const [presenceNote, setPresenceNote] = useState('');
   const mounted = useRef(true);
   const routeSeq = useRef(0);
   const tapSeq = useRef(0);
   const scrollRef = useRef<ScrollView>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const presenceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const presenceEnabledRef = useRef(false);
+  const presenceFocusedRef = useRef(false);
+  const pickupRef = useRef(pickup);
+  pickupRef.current = pickup;
   const BOOK_COOLDOWN_SECONDS = 12;
   const {
     ride: activeRide,
@@ -246,6 +271,186 @@ export default function Home() {
         if (mounted.current && routeSeq.current === mine) setRouting(false);
       });
   }, [pickup.coords, drop.coords]);
+
+  // ---- Opt-in coarse demand presence --------------------------------------
+  const stopPresenceHeartbeat = useCallback(() => {
+    if (presenceTimerRef.current) {
+      clearInterval(presenceTimerRef.current);
+      presenceTimerRef.current = null;
+    }
+  }, []);
+
+  const publishPresence = useCallback(async () => {
+    if (!user) throw new Error('Please sign in again.');
+    const place = pickupRef.current;
+    let coords = place.coords;
+    let city = place.city;
+    let address = place.address;
+    if (!coords) {
+      coords = await getCurrentLocation();
+      if (!city || !address) {
+        try {
+          const details = await reverseGeocodeDetails(coords);
+          if (!city) city = details.city;
+          if (!address) address = details.displayName;
+        } catch {
+          // A coarse "Nearby area" label is enough when geocoding is offline.
+        }
+      }
+    }
+    // Only rounded (~1 km) coordinates ever leave the device for demand pins.
+    const approx = roundApprox(coords);
+    const cityLabel = (city || '').trim();
+    const firstPart = (address || '').split(',')[0]?.trim() || '';
+    const safeArea = firstPart && !isCoordinateLabel(firstPart) ? firstPart : '';
+    let areaLabel = 'Nearby area';
+    if (cityLabel && safeArea && safeArea.toLowerCase() !== cityLabel.toLowerCase()) {
+      areaLabel = `${cityLabel} - ${safeArea}`;
+    } else if (cityLabel) {
+      areaLabel = cityLabel;
+    } else if (safeArea) {
+      areaLabel = safeArea;
+    }
+    const now = new Date();
+    const { error } = await supabase.from('customer_presence').upsert(
+      {
+        customer_id: user.id,
+        area_label: areaLabel.slice(0, 80),
+        approx_lat: approx.latitude,
+        approx_lng: approx.longitude,
+        city: cityLabel || null,
+        updated_at: now.toISOString(),
+        expires_at: new Date(now.getTime() + CUSTOMER_PRESENCE_TTL_MS).toISOString(),
+      },
+      { onConflict: 'customer_id' },
+    );
+    if (error) throw error;
+  }, [user]);
+
+  const startPresenceHeartbeat = useCallback(() => {
+    stopPresenceHeartbeat();
+    presenceTimerRef.current = setInterval(() => {
+      if (!presenceEnabledRef.current) return;
+      void publishPresence().catch(error =>
+        devLog(
+          '[customer-presence] heartbeat failed',
+          error instanceof Error ? error.message : error,
+        ),
+      );
+    }, CUSTOMER_PRESENCE_HEARTBEAT_MS);
+  }, [publishPresence, stopPresenceHeartbeat]);
+
+  useEffect(() => {
+    if (!user) {
+      presenceEnabledRef.current = false;
+      setPresenceEnabled(false);
+      return;
+    }
+    let active = true;
+    void AsyncStorage.getItem(PRESENCE_STORAGE_KEY)
+      .then(async stored => {
+        if (!active) return;
+        let enabled = stored === '1';
+        try {
+          const { data } = await supabase
+            .from('customer_presence')
+            .select('expires_at')
+            .eq('customer_id', user.id)
+            .maybeSingle();
+          const row = data as { expires_at?: string } | null;
+          if (row?.expires_at && new Date(row.expires_at).getTime() > Date.now()) enabled = true;
+        } catch {
+          // The preference still works once the presence table is available.
+        }
+        if (!active) return;
+        presenceEnabledRef.current = enabled;
+        setPresenceEnabled(enabled);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    presenceEnabledRef.current = presenceEnabled;
+    if (presenceEnabled && presenceFocusedRef.current) {
+      void publishPresence().catch(error =>
+        devLog(
+          '[customer-presence] publish failed',
+          error instanceof Error ? error.message : error,
+        ),
+      );
+      startPresenceHeartbeat();
+    } else if (!presenceEnabled) {
+      stopPresenceHeartbeat();
+    }
+  }, [presenceEnabled, publishPresence, startPresenceHeartbeat, stopPresenceHeartbeat]);
+
+  useFocusEffect(
+    useCallback(() => {
+      presenceFocusedRef.current = true;
+      if (presenceEnabledRef.current) {
+        void publishPresence().catch(error =>
+          devLog(
+            '[customer-presence] republish failed',
+            error instanceof Error ? error.message : error,
+          ),
+        );
+        startPresenceHeartbeat();
+      }
+      return () => {
+        presenceFocusedRef.current = false;
+        stopPresenceHeartbeat();
+      };
+    }, [publishPresence, startPresenceHeartbeat, stopPresenceHeartbeat]),
+  );
+
+  useEffect(() => () => stopPresenceHeartbeat(), [stopPresenceHeartbeat]);
+
+  async function togglePresence(next: boolean) {
+    if (!user || presenceBusy) return;
+    setPresenceBusy(true);
+    setPresenceNote('');
+    if (!next) {
+      presenceEnabledRef.current = false;
+      setPresenceEnabled(false);
+      stopPresenceHeartbeat();
+      void AsyncStorage.setItem(PRESENCE_STORAGE_KEY, '0').catch(() => {});
+      try {
+        await supabase.from('customer_presence').delete().eq('customer_id', user.id);
+      } catch (error) {
+        devLog('[customer-presence] clear failed', error);
+      }
+      setPresenceNote('Demand sharing is off. Drivers can no longer see your area.');
+      setPresenceBusy(false);
+      return;
+    }
+    try {
+      await publishPresence();
+      presenceEnabledRef.current = true;
+      setPresenceEnabled(true);
+      void AsyncStorage.setItem(PRESENCE_STORAGE_KEY, '1').catch(() => {});
+      startPresenceHeartbeat();
+      setPresenceNote(
+        `Visible to nearby drivers as an approximate area for ${Math.round(
+          CUSTOMER_PRESENCE_TTL_MS / 60000,
+        )} minutes. Exact GPS stays private.`,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      devLog('[customer-presence] enable failed', message);
+      const missingTable = /customer_presence|schema cache|does not exist|relation/i.test(message);
+      Alert.alert(
+        'Could not enable demand sharing',
+        missingTable
+          ? 'Apply supabase/migrations/0011_customer_presence.sql in the Supabase SQL editor, then try again.'
+          : message || 'Check your connection and try again.',
+      );
+    } finally {
+      setPresenceBusy(false);
+    }
+  }
 
   const phoneOk = isValidPakistaniMobile(profile?.phone);
   const photoOk = Boolean(profile?.avatar_url);
@@ -436,6 +641,8 @@ export default function Home() {
             center={mapCenter}
             drop={drop.coords ?? undefined}
             route={route}
+            mapDark={isDark}
+            mapBackground={colors.mapBackground}
             onPress={location => void handleMapTap(location)}
           />
           <View style={styles.mapHint} pointerEvents="none">
@@ -459,14 +666,14 @@ export default function Home() {
         <ScrollView
           ref={scrollRef}
           style={styles.panelScroll}
-          contentContainerStyle={[styles.panel, { paddingBottom: insets.bottom + 28 }]}
+          contentContainerStyle={[styles.panel, { paddingBottom: tabSpace + 26 }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           onScrollBeginDrag={Keyboard.dismiss}
         >
           {!profileComplete && (
             <View style={styles.profileBanner}>
-              <Ionicons name="person-circle-outline" size={18} color="#b45309" />
+              <Ionicons name="person-circle-outline" size={18} color={colors.warning} />
               <Text style={styles.profileBannerText}>
                 {!photoOk && !phoneOk
                   ? 'Add a profile photo and phone number to book.'
@@ -485,10 +692,34 @@ export default function Home() {
 
           {bookingNotice ? (
             <View style={styles.noticeBox}>
-              <Ionicons name="checkmark-circle-outline" size={17} color="#1f8a70" />
+              <Ionicons name="checkmark-circle-outline" size={17} color={colors.success} />
               <Text style={styles.noticeText}>{bookingNotice}</Text>
             </View>
           ) : null}
+
+          <View style={styles.presenceCard}>
+            <View style={styles.presenceIconWrap}>
+              <Ionicons name="flame-outline" size={18} color={colors.accent} />
+            </View>
+            <View style={styles.presenceBody}>
+              <Text style={styles.presenceTitle}>Show me to nearby drivers (area only)</Text>
+              <Text style={styles.presenceHint}>
+                Off by default. Shares only your approximate area for 12 minutes — never your exact
+                GPS or phone number.
+              </Text>
+              {Boolean(presenceNote) ? <Text style={styles.presenceNote}>{presenceNote}</Text> : null}
+            </View>
+            <Switch
+              value={presenceEnabled}
+              onValueChange={value => void togglePresence(value)}
+              disabled={presenceBusy}
+              accessibilityLabel="Show me to nearby drivers, area only"
+              accessibilityRole="switch"
+              trackColor={{ false: colors.border, true: colors.accent }}
+              thumbColor={presenceEnabled ? colors.primary : colors.surface}
+              ios_backgroundColor={colors.border}
+            />
+          </View>
 
           <LocationPicker
             label="Pickup"
@@ -568,12 +799,12 @@ export default function Home() {
             ]}
           >
             <LinearGradient
-              colors={['#2dd4bf', '#1f8a70', '#0f766e']}
+              colors={[...colors.buttonGradient] as [string, string, string]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.bookBtnInner}
             >
-              <Ionicons name="car-sport" size={17} color="#ffffff" />
+              <Ionicons name="car-sport" size={17} color={colors.onPrimary} />
               <Text style={styles.bookBtnText}>
                 {booking
                   ? 'Booking…'
@@ -584,221 +815,271 @@ export default function Home() {
             </LinearGradient>
           </Pressable>
         </ScrollView>
+
+        <BottomTabBar role="customer" active="home" />
       </View>
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  root: {
-    flex: 1,
-    backgroundColor: '#f1f7f5',
-  },
-  heroRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-  },
-  heroTitleWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  heroKicker: {
-    color: '#99f6e4',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  heroTitle: {
-    color: '#ffffff',
-    fontSize: 26,
-    fontWeight: '900',
-    letterSpacing: -0.5,
-    marginTop: 2,
-  },
-  heroLinkBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(94, 234, 212, 0.42)',
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  heroLinkText: {
-    color: '#f0fdfa',
-    fontWeight: '800',
-    fontSize: 12,
-  },
-  mapBox: {
-    height: '29%',
-    minHeight: 165,
-    marginHorizontal: 12,
-    marginTop: 10,
-    borderRadius: 22,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(31, 138, 112, 0.2)',
-    backgroundColor: '#e8eef3',
-  },
-  mapHint: {
-    position: 'absolute',
-    top: 10,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(15, 23, 42, 0.72)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
-  },
-  mapHintText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  panelScroll: {
-    flex: 1,
-  },
-  panel: {
-    paddingHorizontal: 14,
-    paddingTop: 14,
-    gap: 12,
-    paddingBottom: 28,
-  },
-  topLinks: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  link: {
-    color: '#1f8a70',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  profileBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#fef3c7',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#fcd34d',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  profileBannerText: {
-    flex: 1,
-    color: '#92400e',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  profileBannerBtn: {
-    backgroundColor: '#b45309',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  profileBannerBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  noticeBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    backgroundColor: '#ecfdf5',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#6ee7b7',
-    borderRadius: 10,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-  },
-  noticeText: {
-    flex: 1,
-    color: '#0f766e',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    backgroundColor: '#fee2e2',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  errorText: {
-    flex: 1,
-    color: '#991b1b',
-    fontSize: 12,
-  },
-  summary: {
-    backgroundColor: 'rgba(255, 255, 255, 0.88)',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(31, 138, 112, 0.14)',
-    padding: 13,
-    gap: 5,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
-  },
-  summaryLine: {
-    color: '#334155',
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  summaryLabel: {
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  fareText: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#0f172a',
-  },
-  negotiableHint: {
-    color: '#64748b',
-    fontSize: 12,
-    marginTop: -6,
-  },
-  bookBtn: {
-    borderRadius: 18,
-    overflow: 'hidden',
-    backgroundColor: '#1f8a70',
-    shadowColor: '#1f8a70',
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 5,
-  },
-  bookBtnInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-  },
-  bookBtnDisabled: {
-    opacity: 0.55,
-  },
-  bookBtnText: {
-    textAlign: 'center',
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 15,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    flex: {
+      flex: 1,
+    },
+    root: {
+      flex: 1,
+      backgroundColor: c.background,
+    },
+    heroRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: 10,
+    },
+    heroTitleWrap: {
+      flex: 1,
+      minWidth: 0,
+    },
+    heroKicker: {
+      color: '#99F6E4',
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 1,
+    },
+    heroTitle: {
+      color: '#FFFFFF',
+      fontSize: 26,
+      fontWeight: '900',
+      letterSpacing: -0.5,
+      marginTop: 2,
+    },
+    heroLinkBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(94, 234, 212, 0.42)',
+      borderRadius: 14,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+    },
+    heroLinkText: {
+      color: '#F0FDFA',
+      fontWeight: '800',
+      fontSize: 12,
+    },
+    mapBox: {
+      height: '29%',
+      minHeight: 165,
+      marginHorizontal: 12,
+      marginTop: 10,
+      borderRadius: 22,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: c.border,
+      backgroundColor: c.mapBackground,
+    },
+    mapHint: {
+      position: 'absolute',
+      top: 10,
+      alignSelf: 'center',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: c.overlay,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 14,
+    },
+    mapHintText: {
+      color: '#FFFFFF',
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    panelScroll: {
+      flex: 1,
+    },
+    panel: {
+      paddingHorizontal: 14,
+      paddingTop: 14,
+      gap: 12,
+    },
+    topLinks: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    link: {
+      color: c.primary,
+      fontWeight: '700',
+      fontSize: 13,
+    },
+    profileBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: c.warningSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.warning,
+      borderRadius: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+    },
+    profileBannerText: {
+      flex: 1,
+      color: c.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    profileBannerBtn: {
+      backgroundColor: c.warning,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 8,
+    },
+    profileBannerBtnText: {
+      color: c.onWarning,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    noticeBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      backgroundColor: c.primarySoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      borderRadius: 12,
+      paddingHorizontal: 11,
+      paddingVertical: 9,
+    },
+    noticeText: {
+      flex: 1,
+      color: c.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    presenceCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: c.card,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 12,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.06,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 2,
+    },
+    presenceIconWrap: {
+      width: 38,
+      height: 38,
+      borderRadius: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.accentSoft,
+    },
+    presenceBody: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
+    },
+    presenceTitle: {
+      color: c.text,
+      fontSize: 13,
+      fontWeight: '800',
+      lineHeight: 17,
+    },
+    presenceHint: {
+      color: c.textMuted,
+      fontSize: 11,
+      lineHeight: 15.5,
+    },
+    presenceNote: {
+      color: c.primary,
+      fontSize: 11,
+      fontWeight: '700',
+      marginTop: 3,
+      lineHeight: 15,
+    },
+    errorBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      backgroundColor: c.dangerSoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.danger,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+    },
+    errorText: {
+      flex: 1,
+      color: c.danger,
+      fontSize: 12,
+    },
+    summary: {
+      backgroundColor: c.card,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 13,
+      gap: 5,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.06,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 2,
+    },
+    summaryLine: {
+      color: c.textMuted,
+      fontSize: 12.5,
+      lineHeight: 18,
+    },
+    summaryLabel: {
+      fontWeight: '800',
+      color: c.text,
+    },
+    fareText: {
+      fontSize: 17,
+      fontWeight: '700',
+      color: c.text,
+    },
+    negotiableHint: {
+      color: c.textMuted,
+      fontSize: 12,
+      marginTop: -6,
+    },
+    bookBtn: {
+      borderRadius: 18,
+      overflow: 'hidden',
+      backgroundColor: c.primary,
+      shadowColor: c.primary,
+      shadowOpacity: 0.35,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 6 },
+      elevation: 5,
+    },
+    bookBtnInner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 16,
+      paddingHorizontal: 16,
+    },
+    bookBtnDisabled: {
+      opacity: 0.55,
+    },
+    bookBtnText: {
+      textAlign: 'center',
+      color: c.onPrimary,
+      fontWeight: '800',
+      fontSize: 15,
+    },
+  });

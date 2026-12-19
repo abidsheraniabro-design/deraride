@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '@/lib/theme';
 import {
   checkForUpdate,
   getCachedUpdateCheck,
@@ -30,6 +31,8 @@ function statusLabel(result: UpdateCheckResult | null, checking: boolean): strin
  * manual "Check for Updates" button.
  */
 export function UpdateSection() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [currentVersion] = useState(() => getCurrentVersion());
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [checking, setChecking] = useState(false);
@@ -68,7 +71,7 @@ export function UpdateSection() {
     <View style={styles.card} accessibilityLabel="App updates">
       <View style={styles.titleRow}>
         <View style={styles.iconCircle}>
-          <Ionicons name="information-circle-outline" size={20} color="#1f8a70" />
+          <Ionicons name="information-circle-outline" size={20} color={colors.primary} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>About Dera Ride</Text>
@@ -109,9 +112,9 @@ export function UpdateSection() {
         style={[styles.button, checking && styles.buttonBusy]}
       >
         {checking ? (
-          <ActivityIndicator size="small" color="#1f8a70" />
+          <ActivityIndicator size="small" color={colors.primary} />
         ) : (
-          <Ionicons name="refresh-outline" size={17} color="#1f8a70" />
+          <Ionicons name="refresh-outline" size={17} color={colors.primary} />
         )}
         <Text style={styles.buttonText}>{checking ? 'Checking…' : 'Check for Updates'}</Text>
       </Pressable>
@@ -125,114 +128,115 @@ export function UpdateSection() {
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-    padding: 16,
-    gap: 10,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#eef7f4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  title: {
-    color: '#0f172a',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: '#64748b',
-    fontSize: 12,
-    marginTop: 1,
-  },
-  versionBadge: {
-    color: '#1f8a70',
-    fontSize: 12.5,
-    fontWeight: '800',
-    backgroundColor: '#eef7f4',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  infoBox: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 6,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-  },
-  infoLabel: {
-    color: '#64748b',
-    fontSize: 12.5,
-  },
-  infoValue: {
-    color: '#0f172a',
-    fontSize: 12.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  infoValueNew: {
-    color: '#1f8a70',
-  },
-  status: {
-    color: '#334155',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  statusNew: {
-    color: '#1f8a70',
-  },
-  statusError: {
-    color: '#b91c1c',
-  },
-  errorDetail: {
-    color: '#b91c1c',
-    fontSize: 11.5,
-    lineHeight: 16,
-  },
-  button: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 12,
-    borderRadius: 11,
-    backgroundColor: '#eef7f4',
-    borderWidth: 1,
-    borderColor: '#1f8a70',
-  },
-  buttonBusy: {
-    opacity: 0.75,
-  },
-  buttonText: {
-    color: '#1f8a70',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  hint: {
-    color: '#64748b',
-    fontSize: 11.5,
-    lineHeight: 16,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: c.card,
+      borderRadius: 16,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      padding: 16,
+      gap: 10,
+    },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    iconCircle: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: c.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    title: {
+      color: c.text,
+      fontSize: 16,
+      fontWeight: '800',
+    },
+    subtitle: {
+      color: c.textMuted,
+      fontSize: 12,
+      marginTop: 1,
+    },
+    versionBadge: {
+      color: c.primary,
+      fontSize: 12.5,
+      fontWeight: '800',
+      backgroundColor: c.primarySoft,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      overflow: 'hidden',
+    },
+    infoBox: {
+      backgroundColor: c.surface,
+      borderRadius: 10,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      gap: 6,
+    },
+    infoRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: 10,
+    },
+    infoLabel: {
+      color: c.textMuted,
+      fontSize: 12.5,
+    },
+    infoValue: {
+      color: c.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    infoValueNew: {
+      color: c.primary,
+    },
+    status: {
+      color: c.text,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    statusNew: {
+      color: c.primary,
+    },
+    statusError: {
+      color: c.danger,
+    },
+    errorDetail: {
+      color: c.danger,
+      fontSize: 11.5,
+      lineHeight: 16,
+    },
+    button: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      paddingVertical: 12,
+      borderRadius: 11,
+      backgroundColor: c.primarySoft,
+      borderWidth: 1,
+      borderColor: c.primary,
+    },
+    buttonBusy: {
+      opacity: 0.75,
+    },
+    buttonText: {
+      color: c.primary,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    hint: {
+      color: c.textMuted,
+      fontSize: 11.5,
+      lineHeight: 16,
+    },
+  });

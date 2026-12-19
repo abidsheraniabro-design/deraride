@@ -231,6 +231,17 @@ jobs:
           grep -qF "Ride cancelled" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the cancelled ride state"; exit 1; }
           grep -qF "new-ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the bundled new-ride sound asset"; exit 1; }
           grep -qF "car-start" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the bundled car-start sound asset"; exit 1; }
+          grep -qF "No drivers online nearby right now." "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the exact nearby drivers empty state"; exit 1; }
+          grep -qF "Show me to nearby drivers (area only)" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the opt-in customer demand toggle"; exit 1; }
+          grep -qF "customer_presence" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer_presence demand table query"; exit 1; }
+          grep -qF "Looking for a ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver Customers discovery section"; exit 1; }
+          grep -qF "No customers sharing demand right now." "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver demand empty state"; exit 1; }
+          grep -qF "Frost Mountain" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Frost Mountain theme"; exit 1; }
+          grep -qF "Midnight Drive" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Midnight Drive theme"; exit 1; }
+          grep -qF "Emerald Valley" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Emerald Valley theme"; exit 1; }
+          grep -qF "Royal Dusk" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Royal Dusk theme"; exit 1; }
+          grep -qF "app_theme" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the persisted app_theme key"; exit 1; }
+          grep -qF "Profile & Settings" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the consolidated Profile & Settings screen"; exit 1; }
 
           PERMISSIONS=$("$AAPT2" dump permissions "$APK")
           echo "$PERMISSIONS" | grep -qF "android.permission.INTERNET" || { echo "::error::Release APK does not declare android.permission.INTERNET"; exit 1; }
@@ -243,6 +254,6 @@ jobs:
           echo "$MANIFEST" | grep -qF "0x00000010" || { echo "::error::Manifest does not use adjustResize (0x10)"; exit 1; }
           echo "$MANIFEST" | grep -qE 'scheme.*="deraride"' || { echo "::error::Manifest has no deraride deep-link scheme"; exit 1; }
 
-          echo "APK verified: versionName=$VERSION_NAME versionCode=$VERSION_CODE size=$APK_MB MB, bundle has Supabase URL+anon key, OSRM, Nominatim, book_ride/cancel_ride/release_ride RPCs, chat+voice, contact header, driver request popup, cancelled ride/Book New Ride state, Nearby Pending Ride Requests + Skipped badge, Ride request sound setting with bundled new-ride/car-start sounds, live location, ride alerts, rating modal, driver scoreboard, OAuth exchange, in-app updater (GitHub Releases + installer intent + Check for Updates), gated Realtime diagnostics, attribution, INTERNET+CAMERA+REQUEST_INSTALL_PACKAGES+VIBRATE permissions, adjustResize, deraride scheme"
+          echo "APK verified: versionName=$VERSION_NAME versionCode=$VERSION_CODE size=$APK_MB MB, bundle has Supabase URL+anon key, OSRM, Nominatim, book_ride/cancel_ride/release_ride RPCs, chat+voice, contact header, driver request popup, cancelled ride/Book New Ride state, Nearby Pending Ride Requests + Skipped badge, Ride request sound setting with bundled new-ride/car-start sounds, live location, ride alerts, rating modal, driver scoreboard, OAuth exchange, in-app updater (GitHub Releases + installer intent + Check for Updates), gated Realtime diagnostics, v1.0.19 notched bottom tabs/Drivers+Customers discovery/opt-in customer_presence demand/Profile & Settings/4 persisted themes (Frost Mountain, Midnight Drive, Emerald Valley, Royal Dusk), attribution, INTERNET+CAMERA+REQUEST_INSTALL_PACKAGES+VIBRATE permissions, adjustResize, deraride scheme"
       - uses: actions/upload-artifact@v4
         with: { name: deraride-release-apk, path: android/app/build/outputs/apk/release/*.apk }

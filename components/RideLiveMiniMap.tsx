@@ -7,6 +7,7 @@ import { haversineKm, type Coordinates } from '@/lib/location';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { useRideLiveLocation } from '@/lib/rideLive';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 
 type RideRow = {
@@ -28,6 +29,8 @@ const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
  * watches the customer. Hidden outside an active ride.
  */
 export function RideLiveMiniMap({ rideId }: { rideId: string }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const [ride, setRide] = useState<RideRow | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -129,14 +132,14 @@ export function RideLiveMiniMap({ rideId }: { rideId: string }) {
         style={styles.header}
       >
         <View style={styles.liveDot} />
-        <Ionicons name="navigate-outline" size={15} color="#1f8a70" />
+        <Ionicons name="navigate-outline" size={15} color={colors.primary} />
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Live Location</Text>
           <Text numberOfLines={1} style={styles.subtitle}>
             {statusText}
           </Text>
         </View>
-        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color="#64748b" />
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
       </Pressable>
 
       {expanded && center ? (
@@ -149,6 +152,8 @@ export function RideLiveMiniMap({ rideId }: { rideId: string }) {
             customer={role === 'driver' ? (live.customer ?? undefined) : undefined}
             fit={false}
             recenter
+            mapDark={colors.mapDark}
+            mapBackground={colors.mapBackground}
           />
         </View>
       ) : null}
@@ -158,41 +163,42 @@ export function RideLiveMiniMap({ rideId }: { rideId: string }) {
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    backgroundColor: '#ffffff',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#d1d5db',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  liveDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#22c55e',
-  },
-  title: {
-    color: '#0f172a',
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: '#64748b',
-    fontSize: 10.5,
-  },
-  mapBox: {
-    height: 190,
-  },
-  error: {
-    color: '#b45309',
-    fontSize: 10.5,
-    paddingHorizontal: 12,
-    paddingBottom: 5,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    wrap: {
+      backgroundColor: c.card,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: c.border,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    liveDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: c.success,
+    },
+    title: {
+      color: c.text,
+      fontSize: 12.5,
+      fontWeight: '800',
+    },
+    subtitle: {
+      color: c.textMuted,
+      fontSize: 10.5,
+    },
+    mapBox: {
+      height: 190,
+    },
+    error: {
+      color: c.warning,
+      fontSize: 10.5,
+      paddingHorizontal: 12,
+      paddingBottom: 5,
+    },
+  });

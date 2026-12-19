@@ -1,5 +1,5 @@
 import { devLog } from '@/lib/logger';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
+import { BottomTabBar, useAboveTabBarOffset } from '@/components/BottomTabBar';
 import { DriverOnlinePanel } from '@/components/DriverOnlinePanel';
 import { DriverRequestPopup } from '@/components/DriverRequestPopup';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
@@ -28,6 +29,7 @@ import {
 import { playCarStartSound, startRideRequestAlert, stopRideRequestAlert } from '@/lib/soundEffects';
 import { useAuthStore } from '@/store/authStore';
 import { useSoundStore } from '@/store/soundStore';
+import { useTheme } from '@/lib/theme';
 import type { Ride } from '@/store/rideStore';
 
 const SKIP_STORAGE_PREFIX = '@deraride/skipped-rides/';
@@ -100,6 +102,9 @@ async function saveStoredSnoozes(userId: string, snoozes: Map<string, number>) {
 }
 
 export default function Dashboard() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const aboveTabOffset = useAboveTabBarOffset();
   const user = useAuthStore(s => s.session?.user);
   const insets = useSafeAreaInsets();
   const [online, setOnline] = useState(false);
@@ -653,16 +658,16 @@ export default function Dashboard() {
         </View>
       </View>
     </ScenicHero>
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView contentContainerStyle={[styles.content, { paddingBottom: aboveTabOffset + 96 }]}>
       <View style={styles.statusCard}>
         <View style={styles.statusHeaderRow}>
           <View style={[styles.statusChip, online ? styles.statusChipOnline : styles.statusChipOffline]}>
-            <View style={[styles.statusChipDot, { backgroundColor: online ? '#5eead4' : '#94a3b8' }]} />
-            <Text style={[styles.statusChipText, { color: online ? '#0f766e' : '#475569' }]}>
+            <View style={[styles.statusChipDot, { backgroundColor: online ? colors.success : colors.textMuted }]} />
+            <Text style={[styles.statusChipText, { color: online ? colors.primary : colors.textMuted }]}>
               {online ? 'ONLINE' : 'OFFLINE'}
             </Text>
           </View>
-          {busy ? <ActivityIndicator size="small" color="#1f8a70" /> : null}
+          {busy ? <ActivityIndicator size="small" color={colors.primary} /> : null}
         </View>
         <Text style={styles.statusTitle}>
           {online ? 'Sharing location every 5 seconds' : 'You are offline'}
@@ -684,12 +689,16 @@ export default function Dashboard() {
           ]}
         >
           <LinearGradient
-            colors={online ? ['#fb8c6b', '#e76f51', '#c2410c'] : ['#2dd4bf', '#1f8a70', '#0f766e']}
+            colors={
+              online
+                ? ([...colors.buttonGradient] as [string, string, string])
+                : ([colors.warning, colors.danger, colors.danger] as [string, string, string])
+            }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.toggleBtn}
           >
-            <Ionicons name={online ? 'power-outline' : 'flash-outline'} size={17} color="#ffffff" />
+            <Ionicons name={online ? 'power-outline' : 'flash-outline'} size={17} color={colors.onPrimary} />
             <Text style={styles.toggleText}>
               {busy ? 'Updating…' : online ? 'Go Offline' : 'Go Online'}
             </Text>
@@ -709,7 +718,7 @@ export default function Dashboard() {
           <Text style={styles.countChipText}>{rides.length}</Text>
         </View>
       </View>
-      {loading ? <ActivityIndicator color="#1f8a70" /> : rides.length === 0 ? <Text style={styles.emptyText}>No pending requests right now.</Text> : rides.map(ride => {
+      {loading ? <ActivityIndicator color={colors.primary} /> : rides.length === 0 ? <Text style={styles.emptyText}>No pending requests right now.</Text> : rides.map(ride => {
         return <View key={ride.id} style={styles.requestCard}>
           <View style={styles.requestTopRow}>
             <View style={styles.routeDotPickup} />
@@ -725,7 +734,7 @@ export default function Dashboard() {
           </View>
           <View style={styles.requestMetaRow}>
             <View style={styles.metaChip}>
-              <Ionicons name="chatbubble-ellipses-outline" size={12} color="#0f766e" />
+              <Ionicons name="chatbubble-ellipses-outline" size={12} color={colors.primary} />
               <Text style={styles.metaChipText}>
                 {ride.distance_km !== null && ride.distance_km !== undefined ? `${Number(ride.distance_km).toFixed(1)} km · ` : ''}
                 Fare: Negotiable in chat
@@ -735,7 +744,7 @@ export default function Dashboard() {
           {skippedIds.has(ride.id) ? (
             <View style={styles.skippedRow}>
               <View style={styles.skippedBadge}>
-                <Ionicons name="eye-off-outline" size={11} color="#64748b" />
+                <Ionicons name="eye-off-outline" size={11} color={colors.textMuted} />
                 <Text style={styles.skippedBadgeText}>Skipped · snoozed 3 min</Text>
               </View>
             </View>
@@ -752,11 +761,11 @@ export default function Dashboard() {
         onPress={() => setPanelOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={`${bubbleTitle}. ${bubbleSubtitle}`}
-        style={[styles.bubble, { bottom: Math.max(insets.bottom, 10) + 12 }]}
+        style={[styles.bubble, { bottom: aboveTabOffset }]}
       >
         <LinearGradient
           pointerEvents="none"
-          colors={['#0b1324', '#0f2b2a', '#0f172a']}
+          colors={[colors.bottomBarBg, colors.surface, colors.bottomBarBg]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.bubbleGradient}
@@ -765,8 +774,8 @@ export default function Dashboard() {
             style={[
               styles.bubbleDot,
               {
-                backgroundColor: activeRide ? '#f59e0b' : rides.length > 0 ? '#2dd4bf' : '#94a3b8',
-                shadowColor: activeRide ? '#f59e0b' : '#2dd4bf',
+                backgroundColor: activeRide ? colors.warning : rides.length > 0 ? colors.accent : colors.textMuted,
+                shadowColor: activeRide ? colors.warning : colors.accent,
               },
             ]}
           />
@@ -779,7 +788,7 @@ export default function Dashboard() {
             </Text>
           </View>
           <View style={styles.bubbleChevron}>
-            <Ionicons name="chevron-up" size={17} color="#5eead4" />
+            <Ionicons name="chevron-up" size={17} color={colors.accent} />
           </View>
         </LinearGradient>
       </Pressable>
@@ -820,318 +829,320 @@ export default function Dashboard() {
       onHide={hideRide}
       onDismiss={clearIncoming}
     />
+
+    <BottomTabBar role="driver" active="home" />
   </View>;
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#f1f7f5',
-  },
-  content: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 130,
-    gap: 14,
-  },
-  heroRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  heroKicker: {
-    color: '#99f6e4',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  heroTitle: {
-    color: '#ffffff',
-    fontSize: 24,
-    fontWeight: '900',
-    letterSpacing: -0.5,
-    marginTop: 2,
-  },
-  heroLinks: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  heroLinkBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(94, 234, 212, 0.42)',
-    borderRadius: 14,
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-  },
-  heroLinkText: {
-    color: '#f0fdfa',
-    fontWeight: '800',
-    fontSize: 11.5,
-  },
-  statusCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: 'rgba(31, 138, 112, 0.14)',
-    padding: 15,
-    gap: 8,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.08,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
-  },
-  statusHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  statusChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderWidth: 1,
-  },
-  statusChipOnline: {
-    backgroundColor: '#ccfbf1',
-    borderColor: 'rgba(45, 212, 191, 0.6)',
-  },
-  statusChipOffline: {
-    backgroundColor: '#f1f5f9',
-    borderColor: '#cbd5e1',
-  },
-  statusChipDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  statusChipText: {
-    fontSize: 10.5,
-    fontWeight: '900',
-    letterSpacing: 0.8,
-  },
-  statusTitle: {
-    color: '#0f172a',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  statusSubtitle: {
-    color: '#64748b',
-    fontSize: 12.5,
-    lineHeight: 17,
-  },
-  toggleWrap: {
-    marginTop: 4,
-    borderRadius: 16,
-    overflow: 'hidden',
-    shadowColor: '#1f8a70',
-    shadowOpacity: 0.28,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 5,
-  },
-  toggleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 15,
-    paddingHorizontal: 16,
-  },
-  toggleText: {
-    color: '#ffffff',
-    textAlign: 'center',
-    fontWeight: '800',
-    fontSize: 15,
-  },
-  pressed: {
-    transform: [{ scale: 0.985 }],
-    opacity: 0.92,
-  },
-  disabled: {
-    opacity: 0.7,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  sectionTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  countChip: {
-    minWidth: 24,
-    height: 24,
-    borderRadius: 12,
-    paddingHorizontal: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#ccfbf1',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(31, 138, 112, 0.35)',
-  },
-  countChipText: {
-    color: '#0f766e',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  emptyText: {
-    color: '#64748b',
-    fontSize: 13.5,
-  },
-  requestCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
-    padding: 14,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(31, 138, 112, 0.13)',
-    gap: 8,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.07,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
-  },
-  requestTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  routeDotPickup: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    marginTop: 4,
-    backgroundColor: '#1f8a70',
-  },
-  routeDotDrop: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    marginTop: 4,
-    backgroundColor: '#264653',
-  },
-  requestPlace: {
-    flex: 1,
-    fontWeight: '700',
-    color: '#0f172a',
-    fontSize: 13.5,
-    lineHeight: 18,
-  },
-  requestPlaceMuted: {
-    flex: 1,
-    fontWeight: '600',
-    color: '#334155',
-    fontSize: 13.5,
-    lineHeight: 18,
-  },
-  requestMetaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  metaChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#f0fdfa',
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(31, 138, 112, 0.22)',
-  },
-  metaChipText: {
-    color: '#334155',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  skippedRow: {
-    flexDirection: 'row',
-  },
-  skippedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#f1f5f9',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#cbd5e1',
-    borderRadius: 9,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-  },
-  skippedBadgeText: {
-    color: '#64748b',
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  viewRequestBtn: {
-    backgroundColor: '#1f8a70',
-    paddingVertical: 11,
-    borderRadius: 13,
-  },
-  viewRequestText: {
-    color: '#ffffff',
-    textAlign: 'center',
-    fontWeight: '800',
-    fontSize: 13.5,
-  },
-  bubble: {
-    position: 'absolute',
-    left: 14,
-    right: 14,
-    borderRadius: 26,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(94, 234, 212, 0.42)',
-    backgroundColor: '#0f172a',
-    elevation: 12,
-    shadowColor: '#0f766e',
-    shadowOpacity: 0.5,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-  },
-  bubbleGradient: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-  },
-  bubbleDot: {
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    shadowOpacity: 0.9,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 0 },
-  },
-  bubbleTitle: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  bubbleSubtitle: {
-    color: '#bfe8df',
-    fontSize: 11.5,
-    marginTop: 1,
-  },
-  bubbleChevron: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(94, 234, 212, 0.14)',
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: c.background,
+    },
+    content: {
+      paddingHorizontal: 16,
+      paddingTop: 16,
+      gap: 14,
+    },
+    heroRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    heroKicker: {
+      color: '#99F6E4',
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 1,
+    },
+    heroTitle: {
+      color: '#FFFFFF',
+      fontSize: 24,
+      fontWeight: '900',
+      letterSpacing: -0.5,
+      marginTop: 2,
+    },
+    heroLinks: {
+      flexDirection: 'row',
+      gap: 6,
+    },
+    heroLinkBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(94, 234, 212, 0.42)',
+      borderRadius: 14,
+      paddingHorizontal: 8,
+      paddingVertical: 7,
+    },
+    heroLinkText: {
+      color: '#F0FDFA',
+      fontWeight: '800',
+      fontSize: 11.5,
+    },
+    statusCard: {
+      backgroundColor: c.card,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 15,
+      gap: 8,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.08,
+      shadowRadius: 14,
+      shadowOffset: { width: 0, height: 6 },
+      elevation: 4,
+    },
+    statusHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    statusChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      borderRadius: 14,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderWidth: 1,
+    },
+    statusChipOnline: {
+      backgroundColor: c.primarySoft,
+      borderColor: c.primary,
+    },
+    statusChipOffline: {
+      backgroundColor: c.surface,
+      borderColor: c.border,
+    },
+    statusChipDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+    },
+    statusChipText: {
+      fontSize: 10.5,
+      fontWeight: '900',
+      letterSpacing: 0.8,
+    },
+    statusTitle: {
+      color: c.text,
+      fontSize: 17,
+      fontWeight: '800',
+    },
+    statusSubtitle: {
+      color: c.textMuted,
+      fontSize: 12.5,
+      lineHeight: 17,
+    },
+    toggleWrap: {
+      marginTop: 4,
+      borderRadius: 16,
+      overflow: 'hidden',
+      shadowColor: c.primary,
+      shadowOpacity: 0.28,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 5 },
+      elevation: 5,
+    },
+    toggleBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 15,
+      paddingHorizontal: 16,
+    },
+    toggleText: {
+      color: c.onPrimary,
+      textAlign: 'center',
+      fontWeight: '800',
+      fontSize: 15,
+    },
+    pressed: {
+      transform: [{ scale: 0.985 }],
+      opacity: 0.92,
+    },
+    disabled: {
+      opacity: 0.7,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    sectionTitle: {
+      fontSize: 19,
+      fontWeight: '800',
+      color: c.text,
+    },
+    countChip: {
+      minWidth: 24,
+      height: 24,
+      borderRadius: 12,
+      paddingHorizontal: 7,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.primarySoft,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    countChipText: {
+      color: c.primary,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    emptyText: {
+      color: c.textMuted,
+      fontSize: 13.5,
+    },
+    requestCard: {
+      backgroundColor: c.card,
+      padding: 14,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: c.border,
+      gap: 8,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.07,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 3,
+    },
+    requestTopRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+    },
+    routeDotPickup: {
+      width: 9,
+      height: 9,
+      borderRadius: 5,
+      marginTop: 4,
+      backgroundColor: c.primary,
+    },
+    routeDotDrop: {
+      width: 9,
+      height: 9,
+      borderRadius: 5,
+      marginTop: 4,
+      backgroundColor: c.accent,
+    },
+    requestPlace: {
+      flex: 1,
+      fontWeight: '700',
+      color: c.text,
+      fontSize: 13.5,
+      lineHeight: 18,
+    },
+    requestPlaceMuted: {
+      flex: 1,
+      fontWeight: '600',
+      color: c.textMuted,
+      fontSize: 13.5,
+      lineHeight: 18,
+    },
+    requestMetaRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    metaChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: c.primarySoft,
+      borderRadius: 10,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    metaChipText: {
+      color: c.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    skippedRow: {
+      flexDirection: 'row',
+    },
+    skippedBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: c.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      borderRadius: 9,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+    },
+    skippedBadgeText: {
+      color: c.textMuted,
+      fontSize: 10.5,
+      fontWeight: '700',
+    },
+    viewRequestBtn: {
+      backgroundColor: c.primary,
+      paddingVertical: 11,
+      borderRadius: 13,
+    },
+    viewRequestText: {
+      color: c.onPrimary,
+      textAlign: 'center',
+      fontWeight: '800',
+      fontSize: 13.5,
+    },
+    bubble: {
+      position: 'absolute',
+      left: 14,
+      right: 14,
+      borderRadius: 26,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: c.border,
+      backgroundColor: c.bottomBarBg,
+      elevation: 12,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.45,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 6 },
+    },
+    bubbleGradient: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+      paddingHorizontal: 16,
+      paddingVertical: 13,
+    },
+    bubbleDot: {
+      width: 11,
+      height: 11,
+      borderRadius: 6,
+      shadowOpacity: 0.9,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 0 },
+    },
+    bubbleTitle: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    bubbleSubtitle: {
+      color: '#BFE8DF',
+      fontSize: 11.5,
+      marginTop: 1,
+    },
+    bubbleChevron: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(94, 234, 212, 0.14)',
+    },
+  });

@@ -1,4 +1,6 @@
+import { useMemo } from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
+import { useTheme } from '@/lib/theme';
 import { useDebugStore } from '@/store/debugStore';
 
 /**
@@ -6,6 +8,8 @@ import { useDebugStore } from '@/store/debugStore';
  * stays hidden unless this is explicitly switched on.
  */
 export function RealtimeDebugSettings() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const enabled = useDebugStore(s => s.realtimeDiagnostics);
   const setEnabled = useDebugStore(s => s.setRealtimeDiagnostics);
 
@@ -24,36 +28,37 @@ export function RealtimeDebugSettings() {
         accessibilityRole="switch"
         accessibilityLabel="Show Realtime diagnostics"
         accessibilityState={{ checked: enabled }}
-        trackColor={{ false: '#cbd5e1', true: '#1f8a70' }}
-        thumbColor="#ffffff"
+        trackColor={{ false: colors.border, true: colors.primary }}
+        thumbColor={colors.surface}
       />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-    padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  textCol: {
-    flex: 1,
-    gap: 4,
-  },
-  title: {
-    color: '#0f172a',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  hint: {
-    color: '#64748b',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: c.card,
+      borderRadius: 16,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      padding: 16,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
+    textCol: {
+      flex: 1,
+      gap: 4,
+    },
+    title: {
+      color: c.text,
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    hint: {
+      color: c.textMuted,
+      fontSize: 12,
+      lineHeight: 17,
+    },
+  });

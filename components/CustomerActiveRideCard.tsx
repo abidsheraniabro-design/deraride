@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { ActiveRideDriverInfo } from '@/hooks/useCustomerActiveRide';
 import { placeText } from '@/lib/contact';
+import { useTheme } from '@/lib/theme';
 import type { Ride } from '@/store/rideStore';
 
 type Props = {
@@ -46,6 +47,8 @@ export function CustomerActiveRideCard({
   onOpen,
   onCancel,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -100,17 +103,21 @@ export function CustomerActiveRideCard({
     <View style={styles.card} pointerEvents="box-none">
       <LinearGradient
         pointerEvents="none"
-        colors={isPending ? ['#ffffff', '#fff8e7'] : ['#ffffff', '#e9fbf5']}
+        colors={
+          isPending
+            ? [colors.card, colors.warningSoft]
+            : ([...colors.cardGradient] as [string, string])
+        }
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
       <View style={styles.topRow}>
-        <View style={[styles.iconWrap, ride.status === 'pending' && styles.iconPending]}>
+        <View style={[styles.iconWrap, isPending && styles.iconPending]}>
           <Ionicons
             name={STATUS_ICON[ride.status] || 'car-outline'}
             size={17}
-            color={ride.status === 'pending' ? '#b45309' : '#ffffff'}
+            color={isPending ? colors.warning : colors.onPrimary}
           />
         </View>
         <View style={styles.headlineWrap}>
@@ -127,7 +134,7 @@ export function CustomerActiveRideCard({
             <Text style={styles.carLine}>Your driver is on the way</Text>
           )}
         </View>
-        {isPending ? <ActivityIndicator size="small" color="#b45309" /> : null}
+        {isPending ? <ActivityIndicator size="small" color={colors.warning} /> : null}
       </View>
 
       <Text numberOfLines={2} style={styles.route}>
@@ -145,7 +152,7 @@ export function CustomerActiveRideCard({
           accessibilityLabel="Open active ride, track and chat"
           style={styles.openBtn}
         >
-          <Ionicons name="navigate" size={15} color="#ffffff" />
+          <Ionicons name="navigate" size={15} color={colors.onPrimary} />
           <Text style={styles.openBtnText}>Open Ride · Track & Chat</Text>
         </Pressable>
         <Pressable
@@ -164,111 +171,112 @@ export function CustomerActiveRideCard({
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    marginHorizontal: 12,
-    marginTop: 10,
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: 'rgba(45, 212, 191, 0.55)',
-    padding: 13,
-    gap: 9,
-    overflow: 'hidden',
-    elevation: 10,
-    shadowColor: '#0f766e',
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 7 },
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-  },
-  iconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#1f8a70',
-    borderWidth: 1.5,
-    borderColor: 'rgba(204, 251, 241, 0.9)',
-    shadowColor: '#2dd4bf',
-    shadowOpacity: 0.65,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 4,
-  },
-  iconPending: {
-    backgroundColor: '#fef3c7',
-    borderColor: '#fde68a',
-    shadowColor: '#f59e0b',
-  },
-  headlineWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  headline: {
-    color: '#0f172a',
-    fontSize: 14.5,
-    fontWeight: '800',
-  },
-  carLine: {
-    color: '#64748b',
-    fontSize: 12,
-    marginTop: 1,
-  },
-  route: {
-    color: '#334155',
-    fontSize: 12.5,
-    lineHeight: 17,
-  },
-  routeLabel: {
-    color: '#0f172a',
-    fontWeight: '800',
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  openBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#0f766e',
-    borderRadius: 14,
-    paddingVertical: 11,
-    shadowColor: '#0f766e',
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
-  },
-  openBtnText: {
-    color: '#ffffff',
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  cancelBtn: {
-    paddingHorizontal: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fee2e2',
-    borderWidth: 1,
-    borderColor: 'rgba(248, 113, 113, 0.45)',
-    borderRadius: 14,
-    paddingVertical: 11,
-  },
-  cancelBtnText: {
-    color: '#b91c1c',
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    card: {
+      marginHorizontal: 12,
+      marginTop: 10,
+      backgroundColor: c.card,
+      borderRadius: 24,
+      borderWidth: 1,
+      borderColor: c.border,
+      padding: 13,
+      gap: 9,
+      overflow: 'hidden',
+      elevation: 10,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.22,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 7 },
+    },
+    topRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 9,
+    },
+    iconWrap: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.primary,
+      borderWidth: 1.5,
+      borderColor: c.accent,
+      shadowColor: c.accent,
+      shadowOpacity: 0.6,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 0 },
+      elevation: 4,
+    },
+    iconPending: {
+      backgroundColor: c.warningSoft,
+      borderColor: c.warning,
+      shadowColor: c.warning,
+    },
+    headlineWrap: {
+      flex: 1,
+      minWidth: 0,
+    },
+    headline: {
+      color: c.text,
+      fontSize: 14.5,
+      fontWeight: '800',
+    },
+    carLine: {
+      color: c.textMuted,
+      fontSize: 12,
+      marginTop: 1,
+    },
+    route: {
+      color: c.text,
+      fontSize: 12.5,
+      lineHeight: 17,
+    },
+    routeLabel: {
+      color: c.text,
+      fontWeight: '800',
+    },
+    actions: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    openBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: c.primary,
+      borderRadius: 14,
+      paddingVertical: 11,
+      shadowColor: c.primary,
+      shadowOpacity: 0.32,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 3,
+    },
+    openBtnText: {
+      color: c.onPrimary,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    cancelBtn: {
+      paddingHorizontal: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.dangerSoft,
+      borderWidth: 1,
+      borderColor: c.danger,
+      borderRadius: 14,
+      paddingVertical: 11,
+    },
+    cancelBtnText: {
+      color: c.danger,
+      fontSize: 12.5,
+      fontWeight: '800',
+    },
+    disabled: {
+      opacity: 0.6,
+    },
+  });

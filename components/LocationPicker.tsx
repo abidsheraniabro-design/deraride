@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   Pressable,
@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { CITY_PRESETS, type CityPreset } from '@/lib/cities';
 import { cityFromAddress, searchPlaces } from '@/lib/geocoding';
 import type { Coordinates } from '@/lib/location';
+import { useTheme } from '@/lib/theme';
 
 export type PlaceSource = 'gps' | 'preset' | 'search' | 'map' | 'typed';
 
@@ -63,6 +64,8 @@ export function LocationPicker({
   noCoordsHint,
   onInputFocus,
 }: Props) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [query, setQuery] = useState(value.address);
   const [focused, setFocused] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -165,13 +168,13 @@ export function LocationPicker({
         <Text style={styles.label}>{label}</Text>
         {value.source === 'gps' ? (
           <View style={styles.badge}>
-            <Ionicons name="navigate" size={10} color="#1f8a70" />
+            <Ionicons name="navigate" size={10} color={colors.primary} />
             <Text style={styles.badgeText}>GPS</Text>
           </View>
         ) : null}
         {mapActive ? (
           <View style={[styles.badge, styles.badgeActive]}>
-            <Ionicons name="map" size={10} color="#ffffff" />
+            <Ionicons name="map" size={10} color={colors.onPrimary} />
             <Text style={[styles.badgeText, styles.badgeTextActive]}>Tap map to set</Text>
           </View>
         ) : null}
@@ -192,7 +195,7 @@ export function LocationPicker({
           blurTimer.current = setTimeout(() => setFocused(false), 200);
         }}
         placeholder={placeholder}
-        placeholderTextColor="#94a3b8"
+        placeholderTextColor={colors.textMuted}
         autoCorrect={false}
         returnKeyType="search"
         blurOnSubmit={false}
@@ -208,7 +211,7 @@ export function LocationPicker({
             accessibilityLabel={`Use current location as ${label}`}
             style={[styles.actionBtn, gpsBusy && styles.disabled]}
           >
-            <Ionicons name="locate-outline" size={14} color="#1f8a70" />
+            <Ionicons name="locate-outline" size={14} color={colors.primary} />
             <Text style={styles.actionText}>{gpsBusy ? 'Locating…' : 'Use my location'}</Text>
           </Pressable>
         ) : null}
@@ -218,7 +221,11 @@ export function LocationPicker({
           accessibilityLabel={`Pick ${label} on map`}
           style={[styles.actionBtn, mapActive && styles.actionBtnActive]}
         >
-          <Ionicons name="map-outline" size={14} color={mapActive ? '#ffffff' : '#1f8a70'} />
+          <Ionicons
+            name="map-outline"
+            size={14}
+            color={mapActive ? colors.onPrimary : colors.primary}
+          />
           <Text style={[styles.actionText, mapActive && styles.actionTextActive]}>
             {mapActive ? 'Tap map now' : 'Pick on map'}
           </Text>
@@ -277,7 +284,7 @@ export function LocationPicker({
               onPress={() => chooseSuggestion(item)}
               style={styles.suggestionRow}
             >
-              <Ionicons name="location-outline" size={15} color="#1f8a70" />
+              <Ionicons name="location-outline" size={15} color={colors.primary} />
               <View style={styles.suggestionBody}>
                 <Text numberOfLines={2} style={styles.suggestionTitle}>
                   {item.display_name}
@@ -300,142 +307,143 @@ export function LocationPicker({
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    gap: 5,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  label: {
-    color: '#0f172a',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  badge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
-    backgroundColor: '#e2f2ee',
-  },
-  badgeActive: {
-    backgroundColor: '#1f8a70',
-  },
-  badgeText: {
-    color: '#1f8a70',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  badgeTextActive: {
-    color: '#ffffff',
-  },
-  input: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: '#0f172a',
-    fontSize: 14,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#e2f2ee',
-  },
-  actionBtnActive: {
-    backgroundColor: '#1f8a70',
-  },
-  actionText: {
-    color: '#1f8a70',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  actionTextActive: {
-    color: '#ffffff',
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-  chipsRow: {
-    gap: 6,
-    paddingVertical: 2,
-  },
-  chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-    backgroundColor: '#eef2f6',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#cbd5e1',
-  },
-  chipActive: {
-    backgroundColor: '#1f8a70',
-    borderColor: '#1f8a70',
-  },
-  chipText: {
-    color: '#334155',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  chipTextActive: {
-    color: '#ffffff',
-  },
-  hint: {
-    color: '#64748b',
-    fontSize: 12,
-  },
-  suggestions: {
-    maxHeight: 190,
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-  },
-  suggestionsContent: {
-    overflow: 'hidden',
-  },
-  suggestionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e2e8f0',
-  },
-  suggestionBody: {
-    flex: 1,
-  },
-  suggestionTitle: {
-    color: '#0f172a',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  suggestionCity: {
-    color: '#64748b',
-    fontSize: 11,
-  },
-  coords: {
-    color: '#64748b',
-    fontSize: 11,
-  },
-  warn: {
-    color: '#b45309',
-    fontSize: 11,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    wrap: {
+      gap: 5,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    label: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    badge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 8,
+      backgroundColor: c.primarySoft,
+    },
+    badgeActive: {
+      backgroundColor: c.primary,
+    },
+    badgeText: {
+      color: c.primary,
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    badgeTextActive: {
+      color: c.onPrimary,
+    },
+    input: {
+      backgroundColor: c.inputBg,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      color: c.text,
+      fontSize: 14,
+    },
+    actionsRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    actionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+      borderRadius: 8,
+      backgroundColor: c.primarySoft,
+    },
+    actionBtnActive: {
+      backgroundColor: c.primary,
+    },
+    actionText: {
+      color: c.primary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    actionTextActive: {
+      color: c.onPrimary,
+    },
+    disabled: {
+      opacity: 0.6,
+    },
+    chipsRow: {
+      gap: 6,
+      paddingVertical: 2,
+    },
+    chip: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 12,
+      backgroundColor: c.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    chipActive: {
+      backgroundColor: c.primary,
+      borderColor: c.primary,
+    },
+    chipText: {
+      color: c.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    chipTextActive: {
+      color: c.onPrimary,
+    },
+    hint: {
+      color: c.textMuted,
+      fontSize: 12,
+    },
+    suggestions: {
+      maxHeight: 190,
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: 10,
+    },
+    suggestionsContent: {
+      overflow: 'hidden',
+    },
+    suggestionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: c.border,
+    },
+    suggestionBody: {
+      flex: 1,
+    },
+    suggestionTitle: {
+      color: c.text,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    suggestionCity: {
+      color: c.textMuted,
+      fontSize: 11,
+    },
+    coords: {
+      color: c.textMuted,
+      fontSize: 11,
+    },
+    warn: {
+      color: c.warning,
+      fontSize: 11,
+    },
+  });

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { formatTime } from './ChatBubble';
 import { supabase } from '@/lib/supabase';
+import { useTheme } from '@/lib/theme';
 
 type Review = { stars: number; comment: string | null; created_at: string };
 
@@ -17,6 +18,8 @@ type Props = {
  * trigger on public.ratings.
  */
 export function DriverScoreBadge({ driverId, showReviews = false }: Props) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [average, setAverage] = useState<number | null>(null);
   const [rides, setRides] = useState(0);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -66,9 +69,9 @@ export function DriverScoreBadge({ driverId, showReviews = false }: Props) {
   return (
     <View style={styles.wrap}>
       <View style={styles.ring}>
-        <Ionicons name="star" size={13} color="#f4a261" />
+        <Ionicons name="star" size={13} color={colors.warning} />
         {loading ? (
-          <ActivityIndicator size="small" color="#1f8a70" />
+          <ActivityIndicator size="small" color={colors.primary} />
         ) : (
           <Text style={styles.score}>{shownAverage.toFixed(1)}</Text>
         )}
@@ -111,89 +114,90 @@ export function DriverScoreBadge({ driverId, showReviews = false }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 12,
-  },
-  ring: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    borderWidth: 2,
-    borderColor: '#1f8a70',
-    backgroundColor: '#eef7f4',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 1,
-  },
-  score: {
-    color: '#0f172a',
-    fontSize: 18,
-    fontWeight: '800',
-    lineHeight: 21,
-  },
-  scoreLabel: {
-    color: '#1f8a70',
-    fontSize: 8,
-    fontWeight: '800',
-    letterSpacing: 0.7,
-  },
-  meta: {
-    flex: 1,
-    minWidth: 130,
-    gap: 2,
-  },
-  ridesText: {
-    color: '#0f172a',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  hint: {
-    color: '#64748b',
-    fontSize: 11.5,
-  },
-  reviewsBox: {
-    width: '100%',
-    marginTop: 4,
-    gap: 8,
-  },
-  reviewsTitle: {
-    color: '#0f172a',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  empty: {
-    color: '#94a3b8',
-    fontSize: 12.5,
-  },
-  reviewRow: {
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#e2e8f0',
-    padding: 10,
-    gap: 3,
-  },
-  reviewTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  reviewStars: {
-    color: '#f4a261',
-    fontSize: 13,
-    letterSpacing: 1,
-  },
-  reviewTime: {
-    color: '#94a3b8',
-    fontSize: 10.5,
-  },
-  reviewText: {
-    color: '#334155',
-    fontSize: 12.5,
-    lineHeight: 17,
-  },
-});
+const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
+  StyleSheet.create({
+    wrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 12,
+    },
+    ring: {
+      width: 72,
+      height: 72,
+      borderRadius: 36,
+      borderWidth: 2,
+      borderColor: c.primary,
+      backgroundColor: c.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 1,
+    },
+    score: {
+      color: c.text,
+      fontSize: 18,
+      fontWeight: '800',
+      lineHeight: 21,
+    },
+    scoreLabel: {
+      color: c.primary,
+      fontSize: 8,
+      fontWeight: '800',
+      letterSpacing: 0.7,
+    },
+    meta: {
+      flex: 1,
+      minWidth: 130,
+      gap: 2,
+    },
+    ridesText: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    hint: {
+      color: c.textMuted,
+      fontSize: 11.5,
+    },
+    reviewsBox: {
+      width: '100%',
+      marginTop: 4,
+      gap: 8,
+    },
+    reviewsTitle: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    empty: {
+      color: c.textMuted,
+      fontSize: 12.5,
+    },
+    reviewRow: {
+      backgroundColor: c.card,
+      borderRadius: 10,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+      padding: 10,
+      gap: 3,
+    },
+    reviewTop: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    reviewStars: {
+      color: c.warning,
+      fontSize: 13,
+      letterSpacing: 1,
+    },
+    reviewTime: {
+      color: c.textMuted,
+      fontSize: 10.5,
+    },
+    reviewText: {
+      color: c.text,
+      fontSize: 12.5,
+      lineHeight: 17,
+    },
+  });
