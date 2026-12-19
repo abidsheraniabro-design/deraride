@@ -210,7 +210,7 @@ export function BottomTabBar({ role, active }: Props) {
               style={styles.tab}
             >
               {!selected ? (
-                <Ionicons name={tab.icon} size={22} color="#FFFFFF" style={styles.tabIcon} />
+                <Ionicons name={tab.icon} size={22} color={colors.onDark} style={styles.tabIcon} />
               ) : (
                 <View style={styles.tabIconSpacer} />
               )}
@@ -218,6 +218,7 @@ export function BottomTabBar({ role, active }: Props) {
                 numberOfLines={1}
                 style={[
                   styles.tabLabel,
+                  { color: colors.onDarkMuted },
                   selected && { color: colors.accent, fontWeight: '800' },
                 ]}
               >
@@ -266,7 +267,6 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   tabLabel: {
-    color: '#A9B7B5',
     fontSize: 10.5,
     fontWeight: '600',
     letterSpacing: 0.2,

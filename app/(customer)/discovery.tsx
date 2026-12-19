@@ -419,7 +419,7 @@ export default function CustomerDiscovery() {
                   )}
                   {driver.carPhotoUrl ? (
                     <View style={styles.carPhotoZoom}>
-                      <Ionicons name="expand-outline" size={10} color="#FFFFFF" />
+                      <Ionicons name="expand-outline" size={10} color={colors.onDark} />
                     </View>
                   ) : null}
                 </Pressable>
@@ -530,10 +530,10 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       borderRadius: 5,
       backgroundColor: c.primary,
       borderWidth: 1.5,
-      borderColor: '#FFFFFF',
+      borderColor: c.onDark,
     },
     legendText: {
-      color: '#FFFFFF',
+      color: c.onDark,
       fontSize: 10.5,
       fontWeight: '700',
     },

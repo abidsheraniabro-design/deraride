@@ -173,7 +173,7 @@ export default function DriverProfile() {
                 )}
                 {car.car_photo_url ? (
                   <View style={styles.carPhotoZoom}>
-                    <Ionicons name="expand-outline" size={12} color="#FFFFFF" />
+                    <Ionicons name="expand-outline" size={12} color={colors.onDark} />
                   </View>
                 ) : null}
               </Pressable>

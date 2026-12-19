@@ -38,6 +38,12 @@ export type ThemeColors = {
   inputBg: string;
   /** Floating bottom dock. */
   bottomBarBg: string;
+  /** Primary text/icons rendered on always-dark surfaces (dock, map legend, photo badges). */
+  onDark: string;
+  /** Secondary text rendered on always-dark surfaces (dock labels). */
+  onDarkMuted: string;
+  /** Pickup marker/legend colour matching the Leaflet map in the active theme. */
+  mapPickup: string;
   danger: string;
   success: string;
   /** Text/icons rendered on top of `primary`. */
@@ -97,6 +103,9 @@ const frost: ThemeDefinition = {
     overlay: 'rgba(15, 23, 42, 0.55)',
     inputBg: '#FFFFFF',
     bottomBarBg: '#0B1220',
+    onDark: '#FFFFFF',
+    onDarkMuted: '#A9B7B5',
+    mapPickup: '#0F766E',
     danger: '#DC2626',
     success: '#16A34A',
     onPrimary: '#FFFFFF',
@@ -135,6 +144,9 @@ const midnight: ThemeDefinition = {
     overlay: 'rgba(0, 0, 0, 0.68)',
     inputBg: '#12161C',
     bottomBarBg: '#080A0E',
+    onDark: '#F8FAFC',
+    onDarkMuted: '#94A3B8',
+    mapPickup: '#2DD4BF',
     danger: '#F87171',
     success: '#34D399',
     onPrimary: '#042F2E',
@@ -173,6 +185,9 @@ const emerald: ThemeDefinition = {
     overlay: 'rgba(6, 30, 20, 0.58)',
     inputBg: '#FFFDF6',
     bottomBarBg: '#06251A',
+    onDark: '#F8FAFC',
+    onDarkMuted: '#A7C4B5',
+    mapPickup: '#0F766E',
     danger: '#B91C1C',
     success: '#15803D',
     onPrimary: '#FFFFFF',
@@ -211,6 +226,9 @@ const royal: ThemeDefinition = {
     overlay: 'rgba(10, 8, 24, 0.70)',
     inputBg: '#1B1A33',
     bottomBarBg: '#0C0B1A',
+    onDark: '#F8F5FF',
+    onDarkMuted: '#B9B4D0',
+    mapPickup: '#2DD4BF',
     danger: '#FB7185',
     success: '#34D399',
     onPrimary: '#1C1206',

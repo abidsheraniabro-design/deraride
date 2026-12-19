@@ -432,7 +432,7 @@ export default function DriverDiscovery() {
             <Text style={styles.legendText}>You</Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: '#0F766E' }]} />
+            <View style={[styles.legendDot, { backgroundColor: colors.mapPickup }]} />
             <Text style={styles.legendText}>Pickup</Text>
           </View>
           <View style={styles.legendItem}>
@@ -748,10 +748,10 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       height: 9,
       borderRadius: 5,
       borderWidth: 1.5,
-      borderColor: '#FFFFFF',
+      borderColor: c.onDark,
     },
     legendText: {
-      color: '#FFFFFF',
+      color: c.onDark,
       fontSize: 10.5,
       fontWeight: '700',
     },
