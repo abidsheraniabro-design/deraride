@@ -24,9 +24,12 @@ jobs:
           test -s supabase/functions/send-push/index.ts
           grep -qF "create table if not exists public.device_tokens" supabase/migrations/0013_device_tokens.sql
           grep -qF "start_ride_with_otp" supabase/migrations/0014_ride_start_otp.sql
-          grep -qF "FIREBASE_SERVICE_ACCOUNT_JSON" supabase/functions/send-push/index.ts
-          grep -qF "FIREBASE_SERVICE_ACCOUNT_JSON" README.md
-          echo "v1.0.23 migrations, send-push Edge Function and Firebase setup docs present."
+          grep -qF "FIREBASE_SERVICE_ACCOUNT" supabase/functions/send-push/index.ts
+          grep -qF "FIREBASE_SERVICE_ACCOUNT" README.md
+          test -s google-services.json
+          grep -qF '"package_name": "com.deraride.app"' google-services.json
+          node -e "const a=require('./app.json'); if(a.expo.android.googleServicesFile!=='./google-services.json') process.exit(1);"
+          echo "v1.0.23 migrations, send-push Edge Function, Firebase setup docs and committed google-services.json present."
       - name: Fail early when the Supabase secrets are missing
         run: |
           test -n "$EXPO_PUBLIC_SUPABASE_URL" || { echo "::error::EXPO_PUBLIC_SUPABASE_URL secret is not set"; exit 1; }
@@ -90,7 +93,7 @@ jobs:
             node -e "const fs=require('fs');const p='app.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.expo.android={...(j.expo.android||{}),googleServicesFile:'./google-services.json'};fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');"
             echo "Firebase google-services.json configured from GOOGLE_SERVICES_JSON_BASE64 secret."
           else
-            echo "GOOGLE_SERVICES_JSON_BASE64 secret not set; building without FCM google-services.json. Device push registration stays unavailable until the Firebase secret is added."
+            echo "GOOGLE_SERVICES_JSON_BASE64 secret not set; using the committed google-services.json for FCM."
           fi
       - name: Generate the native Android project (public env is read here)
         env:

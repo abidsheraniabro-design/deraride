@@ -48,6 +48,7 @@
     "android": {
       "package": "com.deraride.app",
       "versionCode": 23,
+      "googleServicesFile": "./google-services.json",
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",

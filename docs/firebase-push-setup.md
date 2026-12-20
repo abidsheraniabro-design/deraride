@@ -48,8 +48,8 @@ select count(*) from public.device_tokens;
 
 ### Local builds
 
-Place `google-services.json` at the repository root (it is git-ignored) and point
-`app.json` at it:
+The repository already contains the `google-services.json` for the
+`dera-ride-19b8d` Firebase project at the repo root, and `app.json` points at it:
 
 ```json
 "android": {
@@ -58,7 +58,9 @@ Place `google-services.json` at the repository root (it is git-ignored) and poin
 }
 ```
 
-Then run the normal prebuild/build. Keep `google-services.json` out of git.
+Replace that file if you use a different Firebase project, then run the normal
+prebuild/build. `google-services.json` contains only public Android client config
+(the server service-account JSON is the real secret and is never committed).
 
 ### GitHub Actions builds
 
@@ -69,9 +71,9 @@ file:
 base64 -w0 google-services.json
 ```
 
-`build-apk.yml` decodes it to `google-services.json` and patches `app.json` before
-Expo prebuild. If the secret is absent the workflow still builds the APK, with FCM
-device registration unavailable (the app explains this in Profile → Push notifications).
+`build-apk.yml` decodes it over the committed `google-services.json` and patches
+`app.json` before Expo prebuild. If the secret is absent the workflow uses the
+committed Firebase config, so FCM works out of the box for this project.
 
 ## 3. Create the Firebase service account key
 
@@ -84,8 +86,9 @@ commit it, paste it into `.env`, or put it in `EXPO_PUBLIC_*` variables.
 In Supabase Dashboard → **Edge Functions** → **Secrets** (or with the Supabase CLI),
 add:
 
-- `FIREBASE_SERVICE_ACCOUNT_JSON` — contents of the Firebase service-account JSON
-  (raw JSON or base64-encoded JSON are both accepted).
+- `FIREBASE_SERVICE_ACCOUNT` — contents of the Firebase service-account JSON
+  (raw JSON or base64-encoded JSON are both accepted; the legacy name
+  `FIREBASE_SERVICE_ACCOUNT_JSON` is also read as a fallback).
 - `PUSH_WEBHOOK_SECRET` — a long random string shared with the Database Webhook.
 
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are injected automatically by the
@@ -97,7 +100,7 @@ CLI example:
 ```bash
 supabase link --project-ref <PROJECT_REF>
 supabase secrets set \
-  FIREBASE_SERVICE_ACCOUNT_JSON="$(base64 -w0 firebase-service-account.json)" \
+  FIREBASE_SERVICE_ACCOUNT="$(base64 -w0 firebase-service-account.json)" \
   PUSH_WEBHOOK_SECRET="<long-random-secret>"
 supabase functions deploy send-push --no-verify-jwt
 ```
@@ -175,7 +178,7 @@ for each row execute function public.rides_push_webhook();
 
 - **Switch turns off with "google-services.json missing"**: the APK was built without
   the Firebase config. Add the file locally or the `GOOGLE_SERVICES_JSON_BASE64` secret in CI.
-- **Edge Function returns 500 "FIREBASE_SERVICE_ACCOUNT_JSON secret is not configured"**:
+- **Edge Function returns 500 "FIREBASE_SERVICE_ACCOUNT secret is not configured"**:
   add the secret and redeploy the function.
 - **Edge Function returns 401 "Unauthorized webhook request"**: the webhook secret header/query
   does not match `PUSH_WEBHOOK_SECRET`.

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1070865641053",
+    "project_id": "dera-ride-19b8d",
+    "storage_bucket": "dera-ride-19b8d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1070865641053:android:b1b75f3831c0d0cd5727b4",
+        "android_client_info": {
+          "package_name": "com.deraride.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD4Bxdqsy9pLDZkpJbIGxEv02cdN31hBXk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

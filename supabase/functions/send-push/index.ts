@@ -4,7 +4,8 @@
 // Invoked by Supabase Database Webhooks on public.rides (INSERT and UPDATE).
 //
 // Required Supabase Edge Function secrets:
-//   FIREBASE_SERVICE_ACCOUNT_JSON = contents of the Firebase service-account JSON key
+//   FIREBASE_SERVICE_ACCOUNT      = contents of the Firebase service-account JSON key
+//                                  (legacy alias FIREBASE_SERVICE_ACCOUNT_JSON also works)
 //   PUSH_WEBHOOK_SECRET           = shared secret also sent by the Database Webhook header
 //   SUPABASE_URL                  = injected automatically by Supabase
 //   SUPABASE_SERVICE_ROLE_KEY     = injected automatically by Supabase
@@ -48,7 +49,10 @@ type DeviceToken = {
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-const FIREBASE_SERVICE_ACCOUNT_JSON = Deno.env.get('FIREBASE_SERVICE_ACCOUNT_JSON') || '';
+const FIREBASE_SERVICE_ACCOUNT_JSON =
+  Deno.env.get('FIREBASE_SERVICE_ACCOUNT') ||
+  Deno.env.get('FIREBASE_SERVICE_ACCOUNT_JSON') ||
+  '';
 const PUSH_WEBHOOK_SECRET = Deno.env.get('PUSH_WEBHOOK_SECRET') || '';
 
 const NOTIFY_RADIUS_KM = 75;
@@ -71,7 +75,7 @@ function jsonResponse(body: unknown, status = 200) {
 
 function readServiceAccount(): ServiceAccount {
   if (!FIREBASE_SERVICE_ACCOUNT_JSON.trim()) {
-    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON secret is not configured.');
+    throw new Error('FIREBASE_SERVICE_ACCOUNT secret is not configured.');
   }
   let parsed: unknown;
   try {
@@ -83,7 +87,7 @@ function readServiceAccount(): ServiceAccount {
   }
   const account = parsed as Partial<ServiceAccount>;
   if (!account.project_id || !account.client_email || !account.private_key) {
-    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is missing project_id, client_email or private_key.');
+    throw new Error('FIREBASE_SERVICE_ACCOUNT is missing project_id, client_email or private_key.');
   }
   return {
     project_id: account.project_id,
