@@ -158,7 +158,7 @@ export function RideSafetyActions({ ride, driver, statusLabel }: Props) {
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.sheetTitle}>Emergency SOS</Text>
                 <Text style={styles.sheetSubtitle}>
-                  Choose an action. Nothing is dialled or sent until you confirm — SOS never
+                  Choose an action. Nothing is dialled or sent until you confirm. SOS never
                   auto-calls or auto-sends.
                 </Text>
               </View>
