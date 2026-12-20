@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import * as NavigationBar from 'expo-navigation-bar';
 import { useEffect } from 'react';
 import { Platform, StatusBar, Text, View } from 'react-native';
+import { PushNotificationsGate } from '@/components/PushNotificationsGate';
 import { RideStatusAlerts } from '@/components/RideStatusAlerts';
 import { UpdatePrompt } from '@/components/UpdatePrompt';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -47,6 +48,7 @@ function ThemedRoot() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
       <RideStatusAlerts />
       <UpdatePrompt />
+      <PushNotificationsGate />
     </>
   );
 }

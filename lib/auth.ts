@@ -2,6 +2,7 @@ import { devLog, devWarn } from './logger';
 import * as WebBrowser from 'expo-web-browser';
 import { Linking, Platform } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
+import { unregisterPushToken } from './push';
 import { supabase, supabaseConfigError } from './supabase';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -260,5 +261,12 @@ export function getAuthRedirect() {
 }
 
 export async function signOut() {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const userId = data.session?.user?.id;
+    if (userId) await unregisterPushToken(userId);
+  } catch {
+    // Best-effort token cleanup; sign-out must still proceed.
+  }
   await supabase.auth.signOut();
 }

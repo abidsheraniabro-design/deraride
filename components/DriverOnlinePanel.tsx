@@ -67,7 +67,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 const ADVANCE_LABEL: Record<string, string> = {
   accepted: 'Mark Arrived',
-  arrived: 'Start Ride',
+  arrived: 'Start Ride (OTP)',
   in_progress: 'Complete Ride',
 };
 

@@ -15,6 +15,7 @@ export type Ride = {
   fare: number | null;
   fare_negotiable: boolean | null;
   agreed_fare?: number | null;
+  start_otp?: string | null;
   created_at: string;
   accepted_at?: string | null;
   completed_at?: string | null;

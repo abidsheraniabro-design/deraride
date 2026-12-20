@@ -3,7 +3,8 @@ import * as Notifications from 'expo-notifications';
 
 let configured = false;
 
-function configure() {
+/** Install the foreground handler once, as early as the app root mounts. */
+export function configureNotifications() {
   if (configured) return;
   configured = true;
   Notifications.setNotificationHandler({
@@ -22,7 +23,7 @@ function configure() {
  */
 export async function notifyLocal(title: string, body: string) {
   try {
-    configure();
+    configureNotifications();
     const permission = await Notifications.getPermissionsAsync();
     if (!permission.granted) return;
     await Notifications.scheduleNotificationAsync({

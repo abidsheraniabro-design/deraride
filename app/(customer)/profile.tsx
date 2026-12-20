@@ -19,6 +19,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
 import { EmergencyContactSetting } from '@/components/EmergencyContactSetting';
+import { NotificationSetting } from '@/components/NotificationSetting';
 import { RealtimeDebugSettings } from '@/components/RealtimeDebugSettings';
 import { ThemePicker } from '@/components/ThemePicker';
 import { UpdateSection } from '@/components/UpdateSection';
@@ -383,6 +384,7 @@ export default function Profile() {
           <>
             <ThemePicker />
             <UpdateSection />
+            <NotificationSetting />
             <EmergencyContactSetting />
             <RealtimeDebugSettings />
 

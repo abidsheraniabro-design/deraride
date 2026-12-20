@@ -7,7 +7,7 @@ on:
         description: Build run ID that produced deraride-release-apk
         required: true
       tag:
-        description: Release tag (for example v1.0.22)
+        description: Release tag (for example v1.0.23)
         required: true
       target_sha:
         description: Full commit SHA the release tag should point to (defaults to the dispatched ref)
@@ -78,9 +78,17 @@ jobs:
           if [ -z "$TARGET" ]; then TARGET=$(git rev-parse HEAD); fi
           NOTES=$(mktemp)
           cat > "$NOTES" <<'EOF'
-          Dera Ride v1.0.22 — Saved Places, Repeat Last Ride, ETA + Navigate, Share Ride, SOS, Today earnings & chat quick replies
+          Dera Ride v1.0.23 — Push notifications (FCM), Ride Start OTP, 2 emergency contacts & enhanced SOS
 
-          New UX / safety features (v1.0.22):
+          New safety / notification features (v1.0.23):
+          - Push notifications (FCM, free Spark plan): after sign-in the app requests Android notification permission, creates the high-importance `ride-updates` channel and stores the native FCM device token in Supabase `public.device_tokens` (own-row RLS; `supabase/migrations/0013_device_tokens.sql`). Signing out or turning the Profile -> **Push notifications** switch off removes the token; turning it back on re-registers. Foreground handler, local alerts, sounds and vibration stay active as before.
+          - `supabase/functions/send-push/index.ts` (Supabase Edge Function) authenticates with a Firebase service-account secret (`FIREBASE_SERVICE_ACCOUNT_JSON`, RS256 JWT via Web Crypto, no paid SDK) and calls FCM HTTP v1. A Database Webhook on `public.rides` (INSERT/UPDATE) with secret `PUSH_WEBHOOK_SECRET` (`x-webhook-secret` header or `?secret=`) triggers: new pending ride -> online drivers with fresh `drivers_live` positions within 75 km of pickup; accepted / arrived / started / completed -> the ride customer. Tapping a notification deep-links to the relevant ride screen. Stale FCM tokens are deleted automatically. Push payloads never contain the start OTP or phone numbers.
+          - Ride Start OTP (`supabase/migrations/0014_ride_start_otp.sql`): a server-side trigger generates a random 4-digit `rides.start_otp` when a driver accepts (`pending -> accepted`), clears it on release/cancel and blocks client tampering. The customer sees a **Ride start OTP** card on the active ride screen ("Share this code with driver before starting: **XXXX**"), loaded through the customer-only `get_ride_start_otp` RPC. The driver must enter the 4-digit code in the start-ride modal before **Start Ride**; `start_ride_with_otp(ride_id, otp)` verifies it server-side and only a matching code moves `arrived -> in_progress`. Direct `arrived -> in_progress` updates are rejected by `enforce_ride_transition()`. Wrong codes show a clear inline error. The OTP is never logged or pushed.
+          - Emergency contacts + SOS (`lib/sos.ts`, `components/EmergencyContactSetting.tsx`, `components/RideSafetyActions.tsx`): both Customer and Driver Profile can save up to 2 emergency contacts (name + phone, stored per user as `emergency_contacts_<user_id>`, legacy single number auto-migrated). On an active ride the red **SOS** button opens a sheet with **Call 15** (Pakistan emergency), **Call** and **SMS** for each saved contact, an SMS option with ride details when no contacts are saved, and **Share Ride details**. SMS is prefilled with pickup, drop, driver/car/plate where available and current status. Every action asks for confirmation first; SOS only opens the dialer, SMS composer or share sheet — it never auto-dials or auto-sends.
+          - Version bumped to 1.0.23 / versionCode 23 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes. Existing features, themes, responsive layout, keyboard avoidance, DB-authoritative routing, updater and chat/voice are unchanged.
+
+
+          Included from v1.0.22 — Saved Places, Repeat Last Ride, ETA + Navigate, Share Ride, SOS, Today earnings & chat quick replies:
           - Saved Places + Repeat Last Ride (customer): per-user Home/Work/custom shortcut chips (`saved_places_<user_id>` in AsyncStorage) under Pickup and Drop on Customer Home. Saving a pinned place captures address + city + lat/lng; tapping a chip fills the field instantly with the address and pin while typed search, GPS and map pinning keep working. Repeat Last Ride is available on Customer Home and Ride History and prefills Pickup/Drop from the customer's most recent completed or cancelled ride by `created_at`, with a clear message when there is no previous ride.
           - ETA + Navigate: Customer ride after acceptance shows a clear driver ETA/distance from the driver's live location to pickup (OSRM `routeBetween` with Haversine fallback), e.g. `Driver ~2.4 km away · ~5 min to pickup`. Driver ride shows ETA/distance to pickup and then to drop once in progress, plus Navigate buttons for pickup and drop that open `geo:<lat>,<lng>?q=<lat>,<lng>(<label>)` with a Google Maps search URL fallback.
           - Share My Ride (customer + driver): active ride screens have a Share Ride button using the system share sheet with pickup area, destination, driver name/car/plate where available, status and `Track: Dera Ride app.` plus an emergency/SOS note. Works offline through the OS share sheet.
@@ -144,12 +152,11 @@ jobs:
           - Contrast is tuned for light and dark palettes; keyboard-safe/responsive layouts, realtime/polling fallbacks, chat/voice, live location, sounds, updater, RPCs and gated logs are preserved.
 
           Notes:
-          - This v1.0.22 build adds the customer/driver Safety & UX features and keeps the v1.0.21 hero/safe-area, v1.0.20 role-routing and highest-semver updater fixes; no SQL schema change is needed, so no new migration file is required (existing `0011_customer_presence.sql` and `0012_role_setup_routing.sql` notes below still apply if you have not run them yet).
-          - Run `supabase/migrations/0012_role_setup_routing.sql` in the Supabase SQL editor so brand-new Google accounts start with `profiles.role = NULL` and see Role Selection. Until applied, a brand-new account created by the old trigger defaults to `customer` and goes to Customer Home.
-          - Run `supabase/migrations/0011_customer_presence.sql` to enable customer demand pins (the toggle shows a clear migration hint until applied).
-          - Versions: 1.0.22 / versionCode 22 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes.
-          - Verified with `tsc --noEmit`, a production `expo export` bundle check, and CI release APK checks (versionName 1.0.22 / versionCode 22, permanent keystore signer, highest-semver updater + skip + pre-install verification strings, Saved Places / Repeat Last Ride / ETA + Navigate / Share Ride / SOS / Today earnings / quick reply chip strings, DB-first routing strings, discovery/demand/themes/Profile & Settings strings, clean hero titles, permissions including VIBRATE).
-          - Built with the permanent release keystore (SHA-256 B0:A4:24:E4:CA:0C:D1:1C:87:BE:CC:9A:5D:2A:4C:46:06:1A:F3:FF:AE:A3:66:D4:19:9F:A8:67:DB:61:82:24), so existing v1.0.21 users update in place via the in-app updater or Profile -> About Dera Ride -> Check for Updates.
+          - Apply BOTH new SQL migrations in the Supabase SQL editor before using these features: `supabase/migrations/0013_device_tokens.sql` and `supabase/migrations/0014_ride_start_otp.sql`. Until `0013` is applied the Profile push switch shows a migration hint; until `0014` is applied the ride-start OTP fetch/start buttons show a migration hint.
+          - For background push delivery: create a free Firebase Android app for `com.deraride.app`, add `google-services.json` locally (with `expo.android.googleServicesFile` in `app.json`) or the GitHub secret `GOOGLE_SERVICES_JSON_BASE64`, add Supabase Edge Function secrets `FIREBASE_SERVICE_ACCOUNT_JSON` and `PUSH_WEBHOOK_SECRET`, deploy `supabase functions deploy send-push --no-verify-jwt`, and add a Database Webhook (or the `pg_net` trigger in `docs/firebase-push-setup.md`) on `public.rides` for INSERT + UPDATE. Without the Firebase build config the APK still works and keeps foreground sounds/vibration, with a clear message on the push toggle.
+          - Versions: 1.0.23 / versionCode 23 across `app.json`, `package.json`, `android/app/build.gradle`, open/login/role-select footers and README/CI notes.
+          - Verified with `tsc --noEmit`, a production `expo export` bundle check for every v1.0.23 CI assertion string, and CI release APK checks (versionName 1.0.23 / versionCode 23, permanent keystore signer, FCM device_tokens/push_notifications_/ride-updates/Push notifications strings, ride-start OTP RPCs + UI strings, Emergency contacts/SOS strings, POST_NOTIFICATIONS + existing permissions).
+          - Built with the permanent release keystore (SHA-256 B0:A4:24:E4:CA:0C:D1:1C:87:BE:CC:9A:5D:2A:4C:46:06:1A:F3:FF:AE:A3:66:D4:19:9F:A8:67:DB:61:82:24), so existing v1.0.22 users update in place via the in-app updater or Profile -> About Dera Ride -> Check for Updates.
 
           EOF
           NOTES_BODY=$(cat "$NOTES")

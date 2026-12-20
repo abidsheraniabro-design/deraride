@@ -16,6 +16,7 @@ import { DriverScoreBadge } from '@/components/DriverScoreBadge';
 import { DriverSoundSettings } from '@/components/DriverSoundSettings';
 import { EmergencyContactSetting } from '@/components/EmergencyContactSetting';
 import { ImagePreviewModal } from '@/components/ImagePreviewModal';
+import { NotificationSetting } from '@/components/NotificationSetting';
 import { RealtimeDebugSettings } from '@/components/RealtimeDebugSettings';
 import { ThemePicker } from '@/components/ThemePicker';
 import { UpdateSection } from '@/components/UpdateSection';
@@ -245,6 +246,7 @@ export default function DriverProfile() {
         <DriverSoundSettings />
         <ThemePicker />
         <UpdateSection />
+        <NotificationSetting />
         <EmergencyContactSetting />
         <RealtimeDebugSettings />
 

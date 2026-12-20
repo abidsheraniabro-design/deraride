@@ -23,6 +23,7 @@ import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
 import { useRideLiveLocation } from '@/lib/rideLive';
+import { fetchRideStartOtp } from '@/lib/rideOtp';
 import { cancelRide } from '@/lib/rideActions';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { notifyRideCancelled } from '@/lib/rideSession';
@@ -59,6 +60,8 @@ export default function CustomerRide() {
   const [driverSummary, setDriverSummary] = useState<RideDriverSummary>(EMPTY_DRIVER_SUMMARY);
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
+  const [startOtp, setStartOtp] = useState<string | null>(null);
+  const [otpError, setOtpError] = useState('');
   const lastStatus = useRef<string | null>(null);
   const routeKey = useRef('');
   const {
@@ -159,6 +162,28 @@ export default function CustomerRide() {
   const driverName = driverSummary.name;
 
   const isActive = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
+
+  useEffect(() => {
+    if (!ride?.id || !user?.id) {
+      setStartOtp(null);
+      setOtpError('');
+      return;
+    }
+    if (ride.status !== 'accepted' && ride.status !== 'arrived') {
+      setStartOtp(null);
+      setOtpError('');
+      return;
+    }
+    let active = true;
+    void fetchRideStartOtp(ride.id).then(result => {
+      if (!active) return;
+      setStartOtp(result.otp);
+      setOtpError(result.error || '');
+    });
+    return () => {
+      active = false;
+    };
+  }, [ride?.id, ride?.status, user?.id]);
   const live = useRideLiveLocation({
     rideId: id,
     role: 'customer',
@@ -415,6 +440,33 @@ export default function CustomerRide() {
           </View>
         </View>
 
+        {ride.status === 'accepted' || ride.status === 'arrived' ? (
+          <View style={styles.otpCard}>
+            <View style={styles.otpIconWrap}>
+              <Ionicons name="key-outline" size={19} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.otpTitle}>Ride start OTP</Text>
+              {startOtp ? (
+                <>
+                  <Text selectable style={styles.otpText}>
+                    Share this code with driver before starting:{' '}
+                    <Text style={styles.otpCode}>{startOtp}</Text>
+                  </Text>
+                  <Text style={styles.otpHint}>
+                    Only share this 4-digit code once your driver has arrived and you are ready to
+                    start the ride.
+                  </Text>
+                </>
+              ) : otpError ? (
+                <Text style={styles.otpError}>{otpError}</Text>
+              ) : (
+                <Text style={styles.otpHint}>Loading your start code…</Text>
+              )}
+            </View>
+          </View>
+        ) : null}
+
         {['pending', 'accepted', 'arrived', 'in_progress'].includes(ride.status) ? (
           <RideSafetyActions ride={ride} driver={driverSummary} statusLabel={statusText} />
         ) : null}
@@ -605,6 +657,55 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       fontSize: 12.5,
       fontWeight: '800',
       marginTop: 5,
+    },
+    otpCard: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      backgroundColor: c.card,
+      borderRadius: 14,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: c.primary,
+    },
+    otpIconWrap: {
+      width: 38,
+      height: 38,
+      borderRadius: 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: c.primarySoft,
+    },
+    otpTitle: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    otpText: {
+      color: c.text,
+      fontSize: 13.5,
+      fontWeight: '700',
+      lineHeight: 19,
+      marginTop: 2,
+    },
+    otpCode: {
+      color: c.primary,
+      fontSize: 20,
+      fontWeight: '900',
+      letterSpacing: 3,
+    },
+    otpHint: {
+      color: c.textMuted,
+      fontSize: 11.5,
+      lineHeight: 16,
+      marginTop: 3,
+    },
+    otpError: {
+      color: c.danger,
+      fontSize: 12,
+      fontWeight: '600',
+      lineHeight: 17,
+      marginTop: 2,
     },
     placeBox: {
       backgroundColor: c.card,

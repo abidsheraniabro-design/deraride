@@ -13,6 +13,7 @@ import { DriverRequestPopup } from '@/components/DriverRequestPopup';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
 import { DriverEarningsSummary } from '@/components/DriverEarningsSummary';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
+import { RideStartOtpModal } from '@/components/RideStartOtpModal';
 import { ScenicHero } from '@/components/ScenicBackdrop';
 import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
 import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
@@ -116,6 +117,7 @@ export default function Dashboard() {
   const [accepting, setAccepting] = useState(false);
   const [driverCoords, setDriverCoords] = useState<Coordinates | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [otpRide, setOtpRide] = useState<Ride | null>(null);
   const [updatingRide, setUpdatingRide] = useState(false);
   const [cancellingRide, setCancellingRide] = useState(false);
   const [savingFare, setSavingFare] = useState(false);
@@ -531,8 +533,14 @@ export default function Dashboard() {
 
   async function advanceActiveRide(ride: Ride) {
     if (!user || updatingRide) return;
-    const next =
-      ride.status === 'accepted' ? 'arrived' : ride.status === 'arrived' ? 'in_progress' : 'completed';
+    // arrived -> in_progress must be verified by the server RPC with the
+    // customer's 4-digit OTP; direct table updates are rejected by the trigger.
+    if (ride.status === 'arrived') {
+      setPanelOpen(false);
+      setOtpRide(ride);
+      return;
+    }
+    const next = ride.status === 'accepted' ? 'arrived' : 'completed';
     setUpdatingRide(true);
     const { data, error } = await supabase
       .from('rides')
@@ -797,6 +805,17 @@ export default function Dashboard() {
       onCancel={ride => void cancelActiveRide(ride)}
       onRelease={ride => void releaseActiveRide(ride)}
       onSaveFare={(ride, value) => void saveActiveFare(ride, value)}
+    />
+
+    <RideStartOtpModal
+      visible={Boolean(otpRide)}
+      rideId={otpRide?.id ?? ''}
+      onClose={() => setOtpRide(null)}
+      onStarted={started => {
+        setActiveRide(started);
+        setOtpRide(null);
+        setPanelOpen(false);
+      }}
     />
 
     <DriverRequestPopup

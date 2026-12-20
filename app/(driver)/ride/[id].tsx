@@ -22,6 +22,7 @@ import { MapView } from '@/components/MapView';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideContactCard } from '@/components/RideContactCard';
 import { RideSafetyActions } from '@/components/RideSafetyActions';
+import { RideStartOtpModal } from '@/components/RideStartOtpModal';
 import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
@@ -53,7 +54,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 const NEXT_ACTION: Record<string, string> = {
   accepted: 'Mark arrived at pickup',
-  arrived: 'Start ride',
+  arrived: 'Start Ride (OTP)',
   in_progress: 'Complete ride',
 };
 
@@ -68,6 +69,7 @@ export default function DriverRide() {
   const [cancelling, setCancelling] = useState(false);
   const [agreedFare, setAgreedFare] = useState('');
   const [savingFare, setSavingFare] = useState(false);
+  const [otpOpen, setOtpOpen] = useState(false);
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
   const [driverSummary, setDriverSummary] = useState<RideDriverSummary>(EMPTY_DRIVER_SUMMARY);
@@ -356,8 +358,12 @@ export default function DriverRide() {
   async function advance() {
     if (!user || !ride || updating) return;
     const current = ride.status;
-    const next =
-      current === 'accepted' ? 'arrived' : current === 'arrived' ? 'in_progress' : 'completed';
+    // arrived -> in_progress is server-gated behind start_ride_with_otp().
+    if (current === 'arrived') {
+      setOtpOpen(true);
+      return;
+    }
+    const next = current === 'accepted' ? 'arrived' : 'completed';
     setUpdating(true);
     const { data, error } = await supabase
       .from('rides')
@@ -670,6 +676,15 @@ export default function DriverRide() {
         ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
+      <RideStartOtpModal
+        visible={otpOpen}
+        rideId={id}
+        onClose={() => setOtpOpen(false)}
+        onStarted={started => {
+          setRide(started);
+          setOtpOpen(false);
+        }}
+      />
     </View>
   );
 }
