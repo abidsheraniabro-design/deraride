@@ -1,6 +1,6 @@
 import { Stack } from 'expo-router';
 import * as NavigationBar from 'expo-navigation-bar';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Platform, StatusBar, Text, View } from 'react-native';
 import { PushNotificationsGate } from '@/components/PushNotificationsGate';
 import { RideStatusAlerts } from '@/components/RideStatusAlerts';
@@ -29,6 +29,11 @@ function ThemedRoot() {
     void NavigationBar.setBackgroundColorAsync(colors.background).catch(() => {});
   }, [colors.background, isDark]);
 
+  const stackScreenOptions = useMemo(
+    () => ({ headerShown: false, contentStyle: { backgroundColor: colors.background } }),
+    [colors.background],
+  );
+
   if (supabaseConfigError) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', padding: 28, gap: 10, backgroundColor: colors.background }}>
@@ -45,7 +50,7 @@ function ThemedRoot() {
         backgroundColor="transparent"
         translucent
       />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
+      <Stack screenOptions={stackScreenOptions} />
       <RideStatusAlerts />
       <UpdatePrompt />
       <PushNotificationsGate />

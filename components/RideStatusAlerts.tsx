@@ -56,12 +56,16 @@ export function RideStatusAlerts() {
   const announce = useCallback(async (ride: RideAlertRow) => {
     let driverName = '';
     if (ride.driver_id) {
-      const { data } = await supabase
-        .from('profiles')
-        .select('full_name')
-        .eq('id', ride.driver_id)
-        .maybeSingle();
-      driverName = data?.full_name?.trim() || '';
+      try {
+        const { data } = await supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('id', ride.driver_id)
+          .maybeSingle();
+        driverName = data?.full_name?.trim() || '';
+      } catch {
+        // Fall back to the generic driver label when the profile lookup fails.
+      }
     }
     const name = driverLabel(driverName);
     let next: AlertPayload | null = null;
@@ -159,48 +163,60 @@ export function RideStatusAlerts() {
     const label = `customer-ride-alerts:${user.id}`;
 
     const loadLatest = () => {
-      void supabase
-        .from('rides')
-        .select('id,status,customer_id,driver_id,created_at')
-        .eq('customer_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-        .then(({ data, error }) => {
+      void (async () => {
+        try {
+          const { data, error } = await supabase
+            .from('rides')
+            .select('id,status,customer_id,driver_id,created_at')
+            .eq('customer_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
           if (!mounted || error || !data) return;
           handleRide(data as RideAlertRow);
-        });
+        } catch {
+          // Polling is best-effort; the next tick or Realtime event retries.
+        }
+      })();
     };
 
     loadLatest();
     const poll = setInterval(loadLatest, POLL_MS);
 
     void (async () => {
-      // Auth token must be set before subscribe or postgres_changes is dropped.
-      const authed = await ensureRealtimeAuth(label);
-      if (!mounted || !authed) return;
-      const next = supabase
-        .channel(`customer-ride-alerts-${user.id}`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'rides', filter: `customer_id=eq.${user.id}` },
-          payload => {
-            if (!mounted) return;
-            logRealtimePayload(label, payload);
-            handleRide(payload.new as RideAlertRow);
-          },
-        )
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `customer_id=eq.${user.id}` },
-          payload => {
-            if (!mounted) return;
-            logRealtimePayload(label, payload);
-            handleRide(payload.new as RideAlertRow);
-          },
-        );
-      channel = next;
-      observeChannel(next, label);
+      try {
+        // Auth token must be set before subscribe or postgres_changes is dropped.
+        const authed = await ensureRealtimeAuth(label);
+        if (!mounted || !authed) return;
+        const next = supabase
+          .channel(`customer-ride-alerts-${user.id}`)
+          .on(
+            'postgres_changes',
+            { event: 'INSERT', schema: 'public', table: 'rides', filter: `customer_id=eq.${user.id}` },
+            payload => {
+              if (!mounted) return;
+              logRealtimePayload(label, payload);
+              handleRide(payload.new as RideAlertRow);
+            },
+          )
+          .on(
+            'postgres_changes',
+            { event: 'UPDATE', schema: 'public', table: 'rides', filter: `customer_id=eq.${user.id}` },
+            payload => {
+              if (!mounted) return;
+              logRealtimePayload(label, payload);
+              handleRide(payload.new as RideAlertRow);
+            },
+          );
+        if (!mounted) {
+          void supabase.removeChannel(next);
+          return;
+        }
+        channel = next;
+        observeChannel(next, label);
+      } catch {
+        // Polling continues to deliver alerts if Realtime cannot subscribe.
+      }
     })();
 
     return () => {

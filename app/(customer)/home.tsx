@@ -38,7 +38,12 @@ import {
 } from '@/lib/discovery';
 import { reverseGeocodeDetails } from '@/lib/geocoding';
 import { getCurrentLocation, type Coordinates } from '@/lib/location';
-import { ACTIVE_RIDE_STATUSES, cancelRide } from '@/lib/rideActions';
+import {
+  ACTIVE_RIDE_STATUSES,
+  RIDE_RPC_TIMEOUT_MS,
+  cancelRide,
+  withTimeout,
+} from '@/lib/rideActions';
 import { subscribeRideCancelled } from '@/lib/rideSession';
 import { routeBetween } from '@/lib/routing';
 import {
@@ -57,9 +62,27 @@ import { useAuthStore } from '@/store/authStore';
 // Fallback map centre (Dera Murad Jamali) until GPS or a manual pickup is set.
 const DEFAULT_MAP_CENTER: Coordinates = { latitude: 28.5466, longitude: 68.2231 };
 const PRESENCE_STORAGE_KEY = '@deraride/customer-presence-enabled';
+const BOOKING_TIMEOUT_MS = RIDE_RPC_TIMEOUT_MS;
+const BOOKING_TIMEOUT_MESSAGE = 'Timed out waiting for book_ride. Check your connection and try again.';
 
 function isCoordinateLabel(value: string) {
   return /^lat\s*[-+]?\d/i.test(value.trim());
+}
+
+async function findActiveCustomerRideId(userId: string): Promise<string | null> {
+  try {
+    const { data, error } = await supabase
+      .from('rides')
+      .select('id')
+      .eq('customer_id', userId)
+      .in('status', ACTIVE_RIDE_STATUSES)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (error) return null;
+    return (data?.[0] as { id?: string } | undefined)?.id ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export default function Home() {
@@ -141,11 +164,18 @@ export default function Home() {
       void refreshActiveRide();
       if (!user?.id) return;
       let active = true;
-      void consumeRepeatRide(user.id).then(draft => {
-        if (!active || !draft) return;
-        applyRepeatDraft(draft);
-        setBookingNotice('Last ride loaded. Adjust pickup or drop if needed.');
-      });
+      void consumeRepeatRide(user.id)
+        .then(draft => {
+          if (!active || !draft) return;
+          applyRepeatDraft(draft);
+          setBookingNotice('Last ride loaded. Adjust pickup or drop if needed.');
+        })
+        .catch(error => {
+          devLog(
+            '[customer-home] repeat ride load failed',
+            error instanceof Error ? error.message : String(error),
+          );
+        });
       return () => {
         active = false;
       };
@@ -158,9 +188,16 @@ export default function Home() {
       return;
     }
     let active = true;
-    void loadSavedPlaces(user.id).then(list => {
-      if (active) setSavedPlaces(list);
-    });
+    void loadSavedPlaces(user.id)
+      .then(list => {
+        if (active) setSavedPlaces(list);
+      })
+      .catch(error => {
+        devLog(
+          '[customer-home] saved places load failed',
+          error instanceof Error ? error.message : String(error),
+        );
+      });
     return () => {
       active = false;
     };
@@ -181,7 +218,13 @@ export default function Home() {
   const cancelFromHome = useCallback(
     async (rideId?: string) => {
       const error = await cancelActiveRide(rideId);
-      if (error) return error;
+      if (error) {
+        if (mounted.current) {
+          setBooking(false);
+          setBookingNotice('');
+        }
+        return error;
+      }
       if (mounted.current) {
         setBooking(false);
         setCooldown(0);
@@ -575,7 +618,8 @@ export default function Home() {
         p_fare: null,
         p_fare_negotiable: true,
       };
-      const placeBooking = () => supabase.rpc('book_ride', bookingArgs);
+      const placeBooking = () =>
+        withTimeout(supabase.rpc('book_ride', bookingArgs), BOOKING_TIMEOUT_MS, BOOKING_TIMEOUT_MESSAGE);
       let { data, error } = await placeBooking();
       if (!mounted.current) return;
 
@@ -649,8 +693,38 @@ export default function Home() {
       booked = true;
       router.push(`/(customer)/ride/${rideId}`);
     } catch (error) {
+      const message =
+        error instanceof Error && error.message ? error.message : 'Please try again.';
+      if (/Timed out waiting for book_ride/i.test(message)) {
+        // The request may still have reached the DB: reconcile before asking
+        // the customer to retry so we never create a duplicate pending ride.
+        const pendingId = await findActiveCustomerRideId(user.id);
+        if (!mounted.current) return;
+        if (pendingId) {
+          booked = true;
+          router.push(`/(customer)/ride/${pendingId}`);
+          return;
+        }
+        Alert.alert(
+          'Booking is taking longer than expected',
+          'We could not confirm your ride request within 15 seconds. Check your connection, then retry or cancel.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Retry',
+              onPress: () => {
+                if (mounted.current) {
+                  setCooldown(0);
+                  void book();
+                }
+              },
+            },
+          ],
+        );
+        return;
+      }
       if (mounted.current) {
-        Alert.alert('Booking failed', error instanceof Error ? error.message : 'Please try again.');
+        Alert.alert('Booking failed', message);
       }
     } finally {
       if (mounted.current) {

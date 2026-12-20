@@ -34,7 +34,7 @@ function LoadingScreen({ title }: { title: string }) {
       <Text style={{ marginTop: 4, fontSize: 14, fontWeight: '600', color: colors.textMuted }}>
         Developed by Abid Sherani
       </Text>
-      <Text style={{ fontSize: 12, color: colors.textMuted }}>v1.0.23</Text>
+      <Text style={{ fontSize: 12, color: colors.textMuted }}>v1.0.24</Text>
     </View>
   );
 }

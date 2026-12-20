@@ -114,6 +114,12 @@ export const useAuthStore = create<State>((set, get) => ({
       set({ session: data.session });
       await get().refresh();
       authSubscription?.unsubscribe();
+      const scheduleRefresh = () => {
+        // Never run async Supabase queries directly inside the auth callback.
+        setTimeout(() => {
+          void get().refresh();
+        }, 0);
+      };
       const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
         const state = get();
         const previousId = state.session?.user.id ?? null;
@@ -121,7 +127,7 @@ export const useAuthStore = create<State>((set, get) => ({
 
         if (event === 'TOKEN_REFRESHED' && previousId === nextId) {
           set({ session: nextSession });
-          if (nextId && state.profileStatus === 'error') void get().refresh();
+          if (nextId && state.profileStatus === 'error') scheduleRefresh();
           return;
         }
         if (event === 'INITIAL_SESSION' && previousId === nextId) {
@@ -145,13 +151,13 @@ export const useAuthStore = create<State>((set, get) => ({
             profileStatus: nextId ? 'loading' : 'idle',
             profileError: null,
           });
-          if (nextId) void get().refresh();
+          if (nextId) scheduleRefresh();
           return;
         }
 
         set({ session: nextSession });
         if (nextId && (event === 'SIGNED_IN' || event === 'USER_UPDATED')) {
-          void get().refresh();
+          scheduleRefresh();
         }
       });
       authSubscription = listener.subscription;

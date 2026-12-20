@@ -84,12 +84,13 @@ function coordsFromRow(row: { lat?: number | null; lng?: number | null } | null 
 function loadDriverLiveRow(manager: Manager) {
   if (manager.role !== 'customer' || !manager.driverId) return;
   const driverId = manager.driverId;
-  void supabase
-    .from('drivers_live')
-    .select('lat,lng,updated_at')
-    .eq('driver_id', driverId)
-    .maybeSingle()
-    .then(({ data, error }) => {
+  void (async () => {
+    try {
+      const { data, error } = await supabase
+        .from('drivers_live')
+        .select('lat,lng,updated_at')
+        .eq('driver_id', driverId)
+        .maybeSingle();
       if (manager.closed || manager.driverId !== driverId) return;
       if (error) {
         devLog('[ride-live] drivers_live fetch failed', error.message);
@@ -105,7 +106,10 @@ function loadDriverLiveRow(manager: Manager) {
       ) {
         patch(manager, { driver: coords });
       }
-    });
+    } catch (error) {
+      devLog('[ride-live] drivers_live fetch failed', errorText(error));
+    }
+  })();
 }
 
 /**
@@ -119,13 +123,15 @@ function startLocationFallback(manager: Manager) {
   manager.fallbackTimer = setInterval(() => {
     if (manager.closed) return;
     if (manager.role === 'customer' && manager.driverId) {
-      void supabase
-        .from('drivers_live')
-        .select('lat,lng')
-        .eq('driver_id', manager.driverId)
-        .maybeSingle()
-        .then(({ data }) => {
-          if (manager.closed) return;
+      const driverId = manager.driverId;
+      void (async () => {
+        try {
+          const { data, error } = await supabase
+            .from('drivers_live')
+            .select('lat,lng')
+            .eq('driver_id', driverId)
+            .maybeSingle();
+          if (manager.closed || manager.driverId !== driverId || error) return;
           const coords = coordsFromRow(data as { lat?: number; lng?: number } | null);
           if (coords) {
             const current = manager.state.driver;
@@ -137,17 +143,21 @@ function startLocationFallback(manager: Manager) {
               patch(manager, { driver: coords });
             }
           }
-        });
+        } catch (error) {
+          devLog('[ride-live] driver poll failed', errorText(error));
+        }
+      })();
       return;
     }
     if (manager.role === 'driver') {
-      void supabase
-        .from('rides')
-        .select('customer_lat,customer_lng')
-        .eq('id', manager.rideId)
-        .maybeSingle()
-        .then(({ data }) => {
-          if (manager.closed) return;
+      void (async () => {
+        try {
+          const { data, error } = await supabase
+            .from('rides')
+            .select('customer_lat,customer_lng')
+            .eq('id', manager.rideId)
+            .maybeSingle();
+          if (manager.closed || error) return;
           const row = data as { customer_lat?: number | null; customer_lng?: number | null } | null;
           const coords = coordsFromRow({ lat: row?.customer_lat, lng: row?.customer_lng });
           if (coords) {
@@ -160,7 +170,10 @@ function startLocationFallback(manager: Manager) {
               patch(manager, { customer: coords });
             }
           }
-        });
+        } catch (error) {
+          devLog('[ride-live] customer poll failed', errorText(error));
+        }
+      })();
     }
   }, FALLBACK_POLL_MS);
 }
@@ -205,14 +218,19 @@ function startSharing(manager: Manager) {
     const now = Date.now();
     if (!manager.dbDisabled && now - manager.lastDbWrite > 10_000) {
       manager.lastDbWrite = now;
-      const { error } = await supabase
-        .from('rides')
-        .update({ customer_lat: coords.latitude, customer_lng: coords.longitude })
-        .eq('id', manager.rideId)
-        .eq('customer_id', manager.userId);
-      if (error) {
+      try {
+        const { error } = await supabase
+          .from('rides')
+          .update({ customer_lat: coords.latitude, customer_lng: coords.longitude })
+          .eq('id', manager.rideId)
+          .eq('customer_id', manager.userId);
+        if (error) {
+          manager.dbDisabled = true;
+          devLog('[ride-live] customer coordinate mirror disabled', error.message);
+        }
+      } catch (error) {
         manager.dbDisabled = true;
-        devLog('[ride-live] customer coordinate mirror disabled', error.message);
+        devLog('[ride-live] customer coordinate mirror disabled', errorText(error));
       }
     }
   })
@@ -226,6 +244,17 @@ function startSharing(manager: Manager) {
 }
 
 async function connectManager(manager: Manager) {
+  try {
+    await connectManagerInner(manager);
+  } catch (error) {
+    if (!manager.closed) {
+      devLog('[ride-live] connect failed', errorText(error));
+      patch(manager, { status: 'CHANNEL_ERROR', error: errorText(error) });
+    }
+  }
+}
+
+async function connectManagerInner(manager: Manager) {
   const label = `ride-live:${manager.role}:${manager.rideId}`;
   patch(manager, { status: 'AUTHENTICATING' });
   // Fetch the latest driver row immediately on mount even before the Realtime

@@ -322,6 +322,13 @@ jobs:
           grep -qF "Send SOS SMS with ride details" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the SOS SMS action"; exit 1; }
           grep -qF "Share Ride details" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the SOS Share Ride details action"; exit 1; }
           grep -qF "Nothing is dialled or sent until you confirm" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the SOS no-auto-dial confirmation copy"; exit 1; }
+          grep -qF "Still searching for a driver..." "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the searching safety timeout card"; exit 1; }
+          grep -qF "Cancel search" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the sticky Cancel search action"; exit 1; }
+          grep -qF "Retry searching for a driver" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the searching Retry action"; exit 1; }
+          grep -qF "Booking is taking longer than expected" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the booking timeout Retry/Cancel dialog"; exit 1; }
+          grep -qF "Ride cancelled. You can book a new ride now." "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the cancellation reset notice"; exit 1; }
+          grep -qF "Could not load your ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ride load error fallback"; exit 1; }
+          grep -qF "hardwareBackPress" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Android hardware BackHandler"; exit 1; }
 
           # Write aapt2 output to files and grep the files directly. Piping a large
           # variable into `grep -q` can trigger SIGPIPE under `set -o pipefail` when

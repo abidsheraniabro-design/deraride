@@ -1,8 +1,9 @@
 import { devLog } from '@/lib/logger';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { MapView } from '@/components/MapView';
@@ -26,7 +27,11 @@ import { useRideLiveLocation } from '@/lib/rideLive';
 import { fetchRideStartOtp } from '@/lib/rideOtp';
 import { cancelRide } from '@/lib/rideActions';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
-import { notifyRideCancelled } from '@/lib/rideSession';
+import {
+  forgetRideCancelled,
+  notifyRideCancelled,
+  notifyRideRefresh,
+} from '@/lib/rideSession';
 import {
   EMPTY_DRIVER_SUMMARY,
   fetchRideDriverSummary,
@@ -39,6 +44,7 @@ import { useAuthStore } from '@/store/authStore';
 
 const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
 const FALLBACK_POLL_MS = 5000;
+const SEARCH_SAFETY_TIMEOUT_MS = 15000;
 const STATUS_LABEL: Record<string, string> = {
   pending: 'Finding a nearby driver…',
   accepted: 'Driver accepted your ride',
@@ -62,8 +68,13 @@ export default function CustomerRide() {
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
   const [startOtp, setStartOtp] = useState<string | null>(null);
   const [otpError, setOtpError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [searchTimedOut, setSearchTimedOut] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const lastStatus = useRef<string | null>(null);
   const routeKey = useRef('');
+  const mountedRef = useRef(true);
+  const cancellingRef = useRef(false);
   const {
     status: realtimeStatus,
     setStatus: setRealtimeStatus,
@@ -72,6 +83,15 @@ export default function CustomerRide() {
     markEvent,
   } = useRealtimeDebug();
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Polling + Realtime stay alive together. searchAttempt re-runs this effect
+  // when the customer taps Retry after the 15s searching safety timeout.
   useEffect(() => {
     if (!id) return;
     let mounted = true;
@@ -89,15 +109,29 @@ export default function CustomerRide() {
     };
 
     const loadRide = async () => {
-      const { data, error } = await supabase.from('rides').select('*').eq('id', id).maybeSingle();
-      if (!mounted) return;
-      if (error) {
-        devLog('[customer-ride] fallback fetch failed', error.message);
-        return;
+      try {
+        const { data, error } = await supabase.from('rides').select('*').eq('id', id).maybeSingle();
+        if (!mounted) return;
+        if (error) {
+          devLog('[customer-ride] fallback fetch failed', error.message);
+          setLoadError(previous => previous || error.message || 'Could not load your ride.');
+          return;
+        }
+        if (data) {
+          setLoadError('');
+          applyRide(data as Ride);
+        }
+      } catch (error) {
+        if (!mounted) return;
+        devLog(
+          '[customer-ride] fallback fetch failed',
+          error instanceof Error ? error.message : String(error),
+        );
+        setLoadError(previous => previous || 'Could not load your ride. Check your connection.');
       }
-      if (data) applyRide(data as Ride);
     };
 
+    setLoadError('');
     void loadRide();
 
     // Fallback: refresh the ride every 5 seconds while it is still active, so
@@ -107,35 +141,49 @@ export default function CustomerRide() {
     }, FALLBACK_POLL_MS);
 
     void (async () => {
-      // 1) Resolve the session and set the Realtime access token BEFORE
-      //    creating/subscribing the channel, otherwise RLS is skipped and all
-      //    postgres_changes events are silently dropped.
-      const authed = await ensureRealtimeAuth(label);
-      if (!mounted) return;
-      if (!authed) {
-        setRealtimeStatus('CHANNEL_ERROR');
-        return;
-      }
-      // 2) Only now create the channel and subscribe.
-      const next = supabase
-        .channel(`ride-db-${id}`)
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
-          payload => {
-            if (!mounted) return;
-            logRealtimePayload(label, payload);
-            const row = payload.new as Ride;
-            if (row?.id) {
-              applyRide(row);
-              markEvent(payload.eventType ?? 'UPDATE');
-            }
-          },
+      try {
+        // 1) Resolve the session and set the Realtime access token BEFORE
+        //    creating/subscribing the channel, otherwise RLS is skipped and all
+        //    postgres_changes events are silently dropped.
+        const authed = await ensureRealtimeAuth(label);
+        if (!mounted) return;
+        if (!authed) {
+          setRealtimeStatus('CHANNEL_ERROR');
+          return;
+        }
+        // 2) Only now create the channel and subscribe.
+        const next = supabase
+          .channel(`ride-db-${id}`)
+          .on(
+            'postgres_changes',
+            { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
+            payload => {
+              if (!mounted) return;
+              logRealtimePayload(label, payload);
+              const row = payload.new as Ride;
+              if (row?.id) {
+                setLoadError('');
+                applyRide(row);
+                markEvent(payload.eventType ?? 'UPDATE');
+              }
+            },
+          );
+        if (!mounted) {
+          void supabase.removeChannel(next);
+          return;
+        }
+        channel = next;
+        observeChannel(next, label, status => {
+          if (mounted) setRealtimeStatus(status);
+        });
+      } catch (error) {
+        if (!mounted) return;
+        devLog(
+          '[customer-ride] realtime subscribe failed',
+          error instanceof Error ? error.message : String(error),
         );
-      channel = next;
-      observeChannel(next, label, status => {
-        if (mounted) setRealtimeStatus(status);
-      });
+        setRealtimeStatus('CHANNEL_ERROR');
+      }
     })();
 
     return () => {
@@ -143,7 +191,7 @@ export default function CustomerRide() {
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [id, markEvent, setRealtimeStatus]);
+  }, [id, markEvent, setRealtimeStatus, searchAttempt]);
 
   useEffect(() => {
     if (!ride?.driver_id) {
@@ -151,9 +199,16 @@ export default function CustomerRide() {
       return;
     }
     let mounted = true;
-    void fetchRideDriverSummary(ride.driver_id).then(summary => {
-      if (mounted) setDriverSummary(summary);
-    });
+    void fetchRideDriverSummary(ride.driver_id)
+      .then(summary => {
+        if (mounted) setDriverSummary(summary);
+      })
+      .catch(error => {
+        devLog(
+          '[customer-ride] driver summary failed',
+          error instanceof Error ? error.message : String(error),
+        );
+      });
     return () => {
       mounted = false;
     };
@@ -175,11 +230,21 @@ export default function CustomerRide() {
       return;
     }
     let active = true;
-    void fetchRideStartOtp(ride.id).then(result => {
-      if (!active) return;
-      setStartOtp(result.otp);
-      setOtpError(result.error || '');
-    });
+    void fetchRideStartOtp(ride.id)
+      .then(result => {
+        if (!active) return;
+        setStartOtp(result.otp);
+        setOtpError(result.error || '');
+      })
+      .catch(error => {
+        if (!active) return;
+        devLog(
+          '[customer-ride] start OTP fetch failed',
+          error instanceof Error ? error.message : String(error),
+        );
+        setStartOtp(null);
+        setOtpError('Could not load the ride start code. Retry by reopening this ride.');
+      });
     return () => {
       active = false;
     };
@@ -199,26 +264,33 @@ export default function CustomerRide() {
     if (ride.status === 'completed' && previous !== 'completed') setRatingOpen(true);
   }, [ride]);
 
-  const pickup: Coordinates | null = ride
-    ? { latitude: ride.pickup_lat, longitude: ride.pickup_lng }
-    : null;
-  const drop: Coordinates | null =
-    ride && ride.drop_lat !== null && ride.drop_lng !== null
-      ? { latitude: ride.drop_lat, longitude: ride.drop_lng }
-      : null;
+  // Memoized so the route effect below is not re-run on every render.
+  const pickup = useMemo<Coordinates | null>(
+    () => (ride ? { latitude: ride.pickup_lat, longitude: ride.pickup_lng } : null),
+    [ride?.pickup_lat, ride?.pickup_lng],
+  );
+  const drop = useMemo<Coordinates | null>(
+    () =>
+      ride && ride.drop_lat !== null && ride.drop_lng !== null
+        ? { latitude: ride.drop_lat, longitude: ride.drop_lng }
+        : null,
+    [ride?.drop_lat, ride?.drop_lng],
+  );
 
   // Follow the driver towards pickup, then follow the trip route to the drop.
+  // While pending there is no driver location yet: clear once without creating
+  // a new []/object every render (which previously looped and froze the JS thread).
   useEffect(() => {
     if (!ride || !pickup || !live.driver) {
-      setRoute([]);
-      setRouteInfo(null);
       routeKey.current = '';
+      setRoute(previous => (previous.length === 0 ? previous : []));
+      setRouteInfo(previous => (previous === null ? previous : null));
       return;
     }
     const target = ride.status === 'in_progress' ? drop : pickup;
     if (!target) {
-      setRoute([]);
-      setRouteInfo(null);
+      setRoute(previous => (previous.length === 0 ? previous : []));
+      setRouteInfo(previous => (previous === null ? previous : null));
       return;
     }
     const origin = live.driver;
@@ -233,14 +305,14 @@ export default function CustomerRide() {
     routeKey.current = key;
     void routeBetween(origin, target)
       .then(result => {
-        if (routeKey.current !== key) return;
+        if (!mountedRef.current || routeKey.current !== key) return;
         setRoute(result.coordinates);
         setRouteInfo({ km: result.distanceKm, minutes: result.durationMinutes });
       })
       .catch(() => {
-        if (routeKey.current !== key) return;
+        if (!mountedRef.current || routeKey.current !== key) return;
         const km = haversineKm(origin, target);
-        setRoute([]);
+        setRoute(previous => (previous.length === 0 ? previous : []));
         setRouteInfo({ km, minutes: Math.max(1, Math.round(km / 0.45)) });
       });
   }, [ride, pickup, drop, live.driver]);
@@ -252,25 +324,72 @@ export default function CustomerRide() {
     if (ride?.id && ride.status === 'cancelled') notifyRideCancelled(ride.id);
   }, [ride?.id, ride?.status]);
 
-  async function cancelActive() {
-    if (!ride || cancelling) return;
-    setCancelling(true);
-    const { error } = await cancelRide(ride.id, 'customer_cancelled');
-    setCancelling(false);
-    if (error) {
-      Alert.alert('Could not cancel ride', error);
+  // Safety timeout: a pending search never hangs silently. After ~15s show
+  // Retry / Cancel actions while polling + Realtime keep running.
+  useEffect(() => {
+    if (ride?.status !== 'pending') {
+      setSearchTimedOut(false);
       return;
     }
-    notifyRideCancelled(ride.id);
+    setSearchTimedOut(false);
+    const timer = setTimeout(() => {
+      if (mountedRef.current) setSearchTimedOut(true);
+    }, SEARCH_SAFETY_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [ride?.id, ride?.status, searchAttempt]);
+
+  const goHome = useCallback(() => {
+    router.replace('/(customer)/home');
+  }, []);
+
+  const retrySearch = useCallback(() => {
+    setLoadError('');
+    setSearchTimedOut(false);
+    setSearchAttempt(value => value + 1);
+  }, []);
+
+  const cancelActive = useCallback(async () => {
+    if (!ride || cancellingRef.current) return;
+    const targetId = ride.id;
+    cancellingRef.current = true;
+    setCancelling(true);
+    // Optimistically clear local state/caches and leave immediately; the RPC
+    // result is handled in the background so Cancel always responds at once.
+    notifyRideCancelled(targetId);
     setRide(previous =>
-      previous
-        ? { ...previous, status: 'cancelled', cancelled_at: new Date().toISOString() }
+      previous && previous.id === targetId
+        ? {
+            ...previous,
+            status: 'cancelled',
+            cancelled_at: new Date().toISOString(),
+            cancel_reason: 'customer_cancelled',
+          }
         : previous,
     );
-  }
+    router.replace('/(customer)/home');
+    try {
+      const { error } = await cancelRide(targetId, 'customer_cancelled');
+      if (error) {
+        // Roll back the optimistic cancellation so DB-authoritative state wins.
+        forgetRideCancelled(targetId);
+        notifyRideRefresh();
+        Alert.alert('Could not cancel ride', error);
+      }
+    } catch (error) {
+      forgetRideCancelled(targetId);
+      notifyRideRefresh();
+      Alert.alert(
+        'Could not cancel ride',
+        error instanceof Error && error.message ? error.message : 'Please try again.',
+      );
+    } finally {
+      cancellingRef.current = false;
+      if (mountedRef.current) setCancelling(false);
+    }
+  }, [ride]);
 
-  function confirmCancel() {
-    if (!ride) return;
+  const confirmCancel = useCallback(() => {
+    if (!ride || cancellingRef.current) return;
     const pending = ride.status === 'pending';
     Alert.alert(
       pending ? 'Cancel ride request?' : 'Cancel active ride?',
@@ -286,13 +405,57 @@ export default function CustomerRide() {
         },
       ],
     );
-  }
+  }, [ride, cancelActive]);
+
+  // Hardware Back: return to Home cleanly (including while searching); modal
+  // and other unhandled cases return false so they can handle the press.
+  const handleBack = useCallback(() => {
+    if (cancellingRef.current) return true;
+    if (ratingOpen) return false;
+    goHome();
+    return true;
+  }, [goHome, ratingOpen]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', handleBack);
+      return () => sub.remove();
+    }, [handleBack]),
+  );
 
   if (!ride) {
     return (
       <View style={[styles.screen, styles.center]}>
-        <ActivityIndicator color={colors.primary} />
-        <Text style={styles.muted}>Loading ride…</Text>
+        {loadError ? (
+          <>
+            <Ionicons name="cloud-offline-outline" size={34} color={colors.textMuted} />
+            <Text style={styles.loadErrorText}>Could not load your ride</Text>
+            <Text style={styles.muted}>{loadError}</Text>
+            <View style={styles.loadActions}>
+              <Pressable
+                onPress={retrySearch}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading your ride"
+                style={styles.retryBtn}
+              >
+                <Text style={styles.retryBtnText}>Retry</Text>
+              </Pressable>
+              <Pressable
+                onPress={goHome}
+                accessibilityRole="button"
+                accessibilityLabel="Back to Home"
+                style={styles.homeBtn}
+              >
+                <Text style={styles.homeBtnText}>Back to Home</Text>
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={styles.muted}>Loading ride…</Text>
+          </>
+        )}
       </View>
     );
   }
@@ -303,7 +466,7 @@ export default function CustomerRide() {
       <View style={styles.screen}>
         <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
           <Pressable
-            onPress={() => router.replace('/(customer)/home')}
+            onPress={goHome}
             hitSlop={10}
             accessibilityRole="button"
             accessibilityLabel="Back to Home"
@@ -331,7 +494,7 @@ export default function CustomerRide() {
           <Pressable
             onPress={() => {
               notifyRideCancelled(ride.id);
-              router.replace('/(customer)/home');
+              goHome();
             }}
             accessibilityRole="button"
             accessibilityLabel="Book New Ride"
@@ -364,7 +527,7 @@ export default function CustomerRide() {
     <View style={styles.screen}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={goHome}
           hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -412,7 +575,47 @@ export default function CustomerRide() {
 
       <RideContactCard rideId={id} />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        {ride.status === 'pending' && searchTimedOut ? (
+          <View style={styles.timeoutCard}>
+            <View style={styles.timeoutHeader}>
+              <Ionicons name="time-outline" size={19} color={colors.warning} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.timeoutTitle}>Still searching for a driver...</Text>
+                <Text style={styles.timeoutBody}>
+                  This is taking longer than usual. Retry the connection or cancel your request.
+                </Text>
+              </View>
+            </View>
+            <View style={styles.timeoutActions}>
+              <Pressable
+                onPress={retrySearch}
+                accessibilityRole="button"
+                accessibilityLabel="Retry searching for a driver"
+                style={[styles.timeoutBtn, styles.timeoutRetry]}
+              >
+                <Ionicons name="refresh" size={15} color={colors.primary} />
+                <Text style={styles.timeoutRetryText}>Retry</Text>
+              </Pressable>
+              <Pressable
+                disabled={cancelling}
+                onPress={confirmCancel}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel ride request"
+                style={[styles.timeoutBtn, styles.timeoutCancel, cancelling && styles.disabled]}
+              >
+                <Text style={styles.timeoutCancelText}>
+                  {cancelling ? 'Cancelling…' : 'Cancel search'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
         <View style={styles.statusCard}>
           <View style={[styles.statusDot, ride.status === 'completed' && styles.statusDone]} />
           <View style={{ flex: 1 }}>
@@ -545,6 +748,24 @@ export default function CustomerRide() {
         )}
       </ScrollView>
 
+      {ride.status === 'pending' && (
+        <View style={[styles.searchFooter, { paddingBottom: Math.max(insets.bottom, 10) + 6 }]}>
+          <Text style={styles.searchFooterHint}>Searching for a nearby driver...</Text>
+          <Pressable
+            disabled={cancelling}
+            onPress={confirmCancel}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel search and ride request"
+            style={[styles.searchFooterBtn, cancelling && styles.disabled]}
+          >
+            <Ionicons name="close-circle-outline" size={18} color={colors.onPrimary} />
+            <Text style={styles.searchFooterBtnText}>
+              {cancelling ? 'Cancelling…' : 'Cancel search'}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+
       <RatingModal
         visible={ratingOpen}
         rideId={id}
@@ -616,10 +837,131 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       fontSize: 12.5,
       fontWeight: '700',
     },
+    scroll: {
+      flex: 1,
+    },
     content: {
       padding: 16,
       paddingBottom: 34,
       gap: 12,
+    },
+    searchFooter: {
+      paddingHorizontal: 16,
+      paddingTop: 10,
+      gap: 7,
+      backgroundColor: c.card,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: c.border,
+    },
+    searchFooterHint: {
+      color: c.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+      textAlign: 'center',
+    },
+    searchFooterBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      backgroundColor: c.danger,
+      borderRadius: 13,
+      paddingVertical: 14,
+    },
+    searchFooterBtnText: {
+      color: c.onPrimary,
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    timeoutCard: {
+      backgroundColor: c.warningSoft,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: c.warning,
+      padding: 14,
+      gap: 10,
+    },
+    timeoutHeader: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 9,
+    },
+    timeoutTitle: {
+      color: c.text,
+      fontSize: 14.5,
+      fontWeight: '800',
+    },
+    timeoutBody: {
+      color: c.textMuted,
+      fontSize: 12.5,
+      lineHeight: 17,
+      marginTop: 2,
+    },
+    timeoutActions: {
+      flexDirection: 'row',
+      gap: 9,
+    },
+    timeoutBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 11,
+      borderRadius: 11,
+    },
+    timeoutRetry: {
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.primary,
+    },
+    timeoutRetryText: {
+      color: c.primary,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    timeoutCancel: {
+      backgroundColor: c.danger,
+    },
+    timeoutCancelText: {
+      color: c.onPrimary,
+      fontSize: 13.5,
+      fontWeight: '800',
+    },
+    loadErrorText: {
+      color: c.text,
+      fontSize: 17,
+      fontWeight: '800',
+      marginTop: 4,
+    },
+    loadActions: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 8,
+    },
+    retryBtn: {
+      paddingHorizontal: 20,
+      paddingVertical: 11,
+      borderRadius: 11,
+      backgroundColor: c.primary,
+    },
+    retryBtnText: {
+      color: c.onPrimary,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    homeBtn: {
+      paddingHorizontal: 20,
+      paddingVertical: 11,
+      borderRadius: 11,
+      backgroundColor: c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    homeBtnText: {
+      color: c.text,
+      fontSize: 14,
+      fontWeight: '700',
     },
     statusCard: {
       flexDirection: 'row',

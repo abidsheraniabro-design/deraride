@@ -74,6 +74,7 @@ export default function DriverRide() {
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
   const [driverSummary, setDriverSummary] = useState<RideDriverSummary>(EMPTY_DRIVER_SUMMARY);
   const routeKey = useRef('');
+  const mountedRef = useRef(true);
   const {
     status: realtimeStatus,
     setStatus: setRealtimeStatus,
@@ -85,12 +86,13 @@ export default function DriverRide() {
   const fareInputRef = useRef<TextInput>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (focusTimer.current) clearTimeout(focusTimer.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   function scrollFareInputAboveKeyboard() {
     if (focusTimer.current) clearTimeout(focusTimer.current);
@@ -119,13 +121,20 @@ export default function DriverRide() {
     };
 
     const loadRide = async () => {
-      const { data, error } = await supabase.from('rides').select('*').eq('id', id).maybeSingle();
-      if (!mounted) return;
-      if (error) {
-        devLog('[driver-ride] fallback fetch failed', error.message);
-        return;
+      try {
+        const { data, error } = await supabase.from('rides').select('*').eq('id', id).maybeSingle();
+        if (!mounted) return;
+        if (error) {
+          devLog('[driver-ride] fallback fetch failed', error.message);
+          return;
+        }
+        if (data) applyRide(data as Ride);
+      } catch (error) {
+        devLog(
+          '[driver-ride] fallback fetch failed',
+          error instanceof Error ? error.message : String(error),
+        );
       }
-      if (data) applyRide(data as Ride);
     };
 
     void loadRide();
@@ -137,32 +146,45 @@ export default function DriverRide() {
     }, FALLBACK_POLL_MS);
 
     void (async () => {
-      // Set the Realtime access token BEFORE creating/subscribing the channel.
-      const authed = await ensureRealtimeAuth(label);
-      if (!mounted) return;
-      if (!authed) {
-        setRealtimeStatus('CHANNEL_ERROR');
-        return;
-      }
-      const next = supabase
-        .channel(`driver-ride-db-${id}`)
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
-          payload => {
-            if (!mounted) return;
-            logRealtimePayload(label, payload);
-            const row = payload.new as Ride;
-            if (row?.id) {
-              applyRide(row);
-              markEvent(payload.eventType ?? 'UPDATE');
-            }
-          },
+      try {
+        // Set the Realtime access token BEFORE creating/subscribing the channel.
+        const authed = await ensureRealtimeAuth(label);
+        if (!mounted) return;
+        if (!authed) {
+          setRealtimeStatus('CHANNEL_ERROR');
+          return;
+        }
+        const next = supabase
+          .channel(`driver-ride-db-${id}`)
+          .on(
+            'postgres_changes',
+            { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
+            payload => {
+              if (!mounted) return;
+              logRealtimePayload(label, payload);
+              const row = payload.new as Ride;
+              if (row?.id) {
+                applyRide(row);
+                markEvent(payload.eventType ?? 'UPDATE');
+              }
+            },
+          );
+        if (!mounted) {
+          void supabase.removeChannel(next);
+          return;
+        }
+        channel = next;
+        observeChannel(next, label, status => {
+          if (mounted) setRealtimeStatus(status);
+        });
+      } catch (error) {
+        if (!mounted) return;
+        devLog(
+          '[driver-ride] realtime subscribe failed',
+          error instanceof Error ? error.message : String(error),
         );
-      channel = next;
-      observeChannel(next, label, status => {
-        if (mounted) setRealtimeStatus(status);
-      });
+        setRealtimeStatus('CHANNEL_ERROR');
+      }
     })();
 
     return () => {
@@ -188,21 +210,33 @@ export default function DriverRide() {
       return;
     }
     let mounted = true;
-    void fetchRideDriverSummary(driverId).then(summary => {
-      if (mounted) setDriverSummary(summary);
-    });
+    void fetchRideDriverSummary(driverId)
+      .then(summary => {
+        if (mounted) setDriverSummary(summary);
+      })
+      .catch(error => {
+        devLog(
+          '[driver-ride] driver summary failed',
+          error instanceof Error ? error.message : String(error),
+        );
+      });
     return () => {
       mounted = false;
     };
   }, [ride?.driver_id, user?.id]);
 
-  const pickup: Coordinates | null = ride
-    ? { latitude: ride.pickup_lat, longitude: ride.pickup_lng }
-    : null;
-  const drop: Coordinates | null =
-    ride && ride.drop_lat !== null && ride.drop_lng !== null
-      ? { latitude: ride.drop_lat, longitude: ride.drop_lng }
-      : null;
+  // Memoized so the route effect below is not re-run on every render.
+  const pickup = useMemo<Coordinates | null>(
+    () => (ride ? { latitude: ride.pickup_lat, longitude: ride.pickup_lng } : null),
+    [ride?.pickup_lat, ride?.pickup_lng],
+  );
+  const drop = useMemo<Coordinates | null>(
+    () =>
+      ride && ride.drop_lat !== null && ride.drop_lng !== null
+        ? { latitude: ride.drop_lat, longitude: ride.drop_lng }
+        : null,
+    [ride?.drop_lat, ride?.drop_lng],
+  );
 
   useEffect(() => {
     setAgreedFare(
@@ -214,13 +248,18 @@ export default function DriverRide() {
 
   useEffect(() => {
     if (!ride || !pickup || !live.driver) {
-      setRoute([]);
-      setRouteInfo(null);
       routeKey.current = '';
+      setRoute(previous => (previous.length === 0 ? previous : []));
+      setRouteInfo(previous => (previous === null ? previous : null));
       return;
     }
     const target = ride.status === 'in_progress' ? drop ?? pickup : pickup;
-    if (!target) return;
+    if (!target) {
+      routeKey.current = '';
+      setRoute(previous => (previous.length === 0 ? previous : []));
+      setRouteInfo(previous => (previous === null ? previous : null));
+      return;
+    }
     const origin = live.driver;
     const key = [
       ride.status,
@@ -233,14 +272,14 @@ export default function DriverRide() {
     routeKey.current = key;
     void routeBetween(origin, target)
       .then(result => {
-        if (routeKey.current !== key) return;
+        if (!mountedRef.current || routeKey.current !== key) return;
         setRoute(result.coordinates);
         setRouteInfo({ km: result.distanceKm, minutes: result.durationMinutes });
       })
       .catch(() => {
-        if (routeKey.current !== key) return;
+        if (!mountedRef.current || routeKey.current !== key) return;
         const km = haversineKm(origin, target);
-        setRoute([]);
+        setRoute(previous => (previous.length === 0 ? previous : []));
         setRouteInfo({ km, minutes: Math.max(1, Math.round(km / 0.45)) });
       });
   }, [ride, pickup, drop, live.driver]);
@@ -274,20 +313,31 @@ export default function DriverRide() {
       return;
     }
     setSavingFare(true);
-    const { data, error } = await supabase
-      .from('rides')
-      .update({ agreed_fare: value })
-      .eq('id', ride.id)
-      .eq('driver_id', user.id)
-      .select('*')
-      .maybeSingle();
-    setSavingFare(false);
-    if (error) {
-      Alert.alert('Could not save the agreed fare', error.message);
-      return;
+    try {
+      const { data, error } = await supabase
+        .from('rides')
+        .update({ agreed_fare: value })
+        .eq('id', ride.id)
+        .eq('driver_id', user.id)
+        .select('*')
+        .maybeSingle();
+      if (!mountedRef.current) return;
+      if (error) {
+        Alert.alert('Could not save the agreed fare', error.message);
+        return;
+      }
+      if (data) setRide(data as Ride);
+      Alert.alert('Agreed fare saved', `PKR ${value.toFixed(0)} is visible to the customer.`);
+    } catch (error) {
+      if (mountedRef.current) {
+        Alert.alert(
+          'Could not save the agreed fare',
+          error instanceof Error && error.message ? error.message : 'Please try again.',
+        );
+      }
+    } finally {
+      if (mountedRef.current) setSavingFare(false);
     }
-    if (data) setRide(data as Ride);
-    Alert.alert('Agreed fare saved', `PKR ${value.toFixed(0)} is visible to the customer.`);
   }
 
   useEffect(() => {
@@ -297,35 +347,57 @@ export default function DriverRide() {
   async function cancelActiveRide() {
     if (!user || !ride || cancelling) return;
     setCancelling(true);
-    const { error } = await cancelRide(ride.id, 'driver_cancelled');
-    setCancelling(false);
-    if (error) {
-      Alert.alert('Could not cancel ride', error);
-      return;
+    try {
+      const { error } = await cancelRide(ride.id, 'driver_cancelled');
+      if (!mountedRef.current) return;
+      if (error) {
+        Alert.alert('Could not cancel ride', error);
+        return;
+      }
+      notifyRideCancelled(ride.id);
+      setRide(previous =>
+        previous
+          ? { ...previous, status: 'cancelled', cancelled_at: new Date().toISOString() }
+          : previous,
+      );
+    } catch (error) {
+      if (mountedRef.current) {
+        Alert.alert(
+          'Could not cancel ride',
+          error instanceof Error && error.message ? error.message : 'Please try again.',
+        );
+      }
+    } finally {
+      if (mountedRef.current) setCancelling(false);
     }
-    notifyRideCancelled(ride.id);
-    setRide(previous =>
-      previous
-        ? { ...previous, status: 'cancelled', cancelled_at: new Date().toISOString() }
-        : previous,
-    );
   }
 
   async function releaseActiveRide() {
     if (!user || !ride || cancelling) return;
     setCancelling(true);
-    const { error } = await releaseRide(ride.id);
-    setCancelling(false);
-    if (error) {
-      Alert.alert('Could not release ride', error);
-      return;
+    try {
+      const { error } = await releaseRide(ride.id);
+      if (!mountedRef.current) return;
+      if (error) {
+        Alert.alert('Could not release ride', error);
+        return;
+      }
+      setRide(previous =>
+        previous
+          ? { ...previous, status: 'pending', driver_id: null, accepted_at: null }
+          : previous,
+      );
+      Alert.alert('Ride released', 'This request is back in the pending pool for other drivers.');
+    } catch (error) {
+      if (mountedRef.current) {
+        Alert.alert(
+          'Could not release ride',
+          error instanceof Error && error.message ? error.message : 'Please try again.',
+        );
+      }
+    } finally {
+      if (mountedRef.current) setCancelling(false);
     }
-    setRide(previous =>
-      previous
-        ? { ...previous, status: 'pending', driver_id: null, accepted_at: null }
-        : previous,
-    );
-    Alert.alert('Ride released', 'This request is back in the pending pool for other drivers.');
   }
 
   function confirmCancelOrRelease() {
@@ -365,22 +437,33 @@ export default function DriverRide() {
     }
     const next = current === 'accepted' ? 'arrived' : 'completed';
     setUpdating(true);
-    const { data, error } = await supabase
-      .from('rides')
-      .update({
-        status: next,
-        ...(next === 'completed' ? { completed_at: new Date().toISOString() } : {}),
-      })
-      .eq('id', id)
-      .eq('driver_id', user.id)
-      .select('*')
-      .maybeSingle();
-    setUpdating(false);
-    if (error) {
-      Alert.alert('Could not update ride', error.message);
-      return;
+    try {
+      const { data, error } = await supabase
+        .from('rides')
+        .update({
+          status: next,
+          ...(next === 'completed' ? { completed_at: new Date().toISOString() } : {}),
+        })
+        .eq('id', id)
+        .eq('driver_id', user.id)
+        .select('*')
+        .maybeSingle();
+      if (!mountedRef.current) return;
+      if (error) {
+        Alert.alert('Could not update ride', error.message);
+        return;
+      }
+      if (data) setRide(data as Ride);
+    } catch (error) {
+      if (mountedRef.current) {
+        Alert.alert(
+          'Could not update ride',
+          error instanceof Error && error.message ? error.message : 'Please try again.',
+        );
+      }
+    } finally {
+      if (mountedRef.current) setUpdating(false);
     }
-    if (data) setRide(data as Ride);
   }
 
   if (!ride) {

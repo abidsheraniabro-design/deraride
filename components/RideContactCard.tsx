@@ -72,19 +72,35 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   const [preview, setPreview] = useState<{ uri: string; title: string } | null>(null);
 
   const loadRide = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('rides')
-      .select(
-        'id,status,customer_id,driver_id,pickup_lat,pickup_lng,pickup_address,drop_lat,drop_lng,drop_address',
-      )
-      .eq('id', rideId)
-      .maybeSingle();
-    if (error) {
-      devLog('[ride-contact] ride load failed', error.message);
+    try {
+      const { data, error } = await supabase
+        .from('rides')
+        .select(
+          'id,status,customer_id,driver_id,pickup_lat,pickup_lng,pickup_address,drop_lat,drop_lng,drop_address',
+        )
+        .eq('id', rideId)
+        .maybeSingle();
+      if (error) {
+        devLog('[ride-contact] ride load failed', error.message);
+        return null;
+      }
+      return (data as RideRow | null) ?? null;
+    } catch (error) {
+      devLog(
+        '[ride-contact] ride load failed',
+        error instanceof Error ? error.message : String(error),
+      );
       return null;
     }
-    return (data as RideRow | null) ?? null;
   }, [rideId]);
+
+  const applyRide = useCallback((row: RideRow | null) => {
+    if (!row) return;
+    setRide(previous => {
+      if (previous && JSON.stringify(previous) === JSON.stringify(row)) return previous;
+      return previous ? { ...previous, ...row } : row;
+    });
+  }, []);
 
   // ---- Ride row (status + participants) with realtime status updates ----
   useEffect(() => {
@@ -94,32 +110,44 @@ export function RideContactCard({ rideId }: { rideId: string }) {
     const label = `ride-contact:${rideId}`;
 
     void loadRide().then(row => {
-      if (active && row) setRide(row);
+      if (active) applyRide(row);
     });
 
     // 5s fallback so the contact card still flips to the driver once assigned
     // even if the Realtime channel cannot connect.
     const poll = setInterval(() => {
-      if (active) void loadRide().then(row => active && row && setRide(row));
+      if (active) void loadRide().then(row => (active ? applyRide(row) : undefined));
     }, 5000);
 
     void (async () => {
-      const authed = await ensureRealtimeAuth(label);
-      if (!active || !authed) return;
-      const next = supabase
-        .channel(`ride-contact-ride-${rideId}`)
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
-          payload => {
-            if (!active) return;
-            logRealtimePayload(label, payload);
-            const row = payload.new as Partial<RideRow>;
-            setRide(prev => (prev ? { ...prev, ...row } : (row as RideRow)));
-          },
+      try {
+        const authed = await ensureRealtimeAuth(label);
+        if (!active || !authed) return;
+        const next = supabase
+          .channel(`ride-contact-ride-${rideId}`)
+          .on(
+            'postgres_changes',
+            { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
+            payload => {
+              if (!active) return;
+              logRealtimePayload(label, payload);
+              const row = payload.new as Partial<RideRow>;
+              if (!row?.id) return;
+              applyRide(row as RideRow);
+            },
+          );
+        if (!active) {
+          void supabase.removeChannel(next);
+          return;
+        }
+        channel = next;
+        observeChannel(next, label);
+      } catch (error) {
+        devLog(
+          '[ride-contact] realtime subscribe failed',
+          error instanceof Error ? error.message : String(error),
         );
-      channel = next;
-      observeChannel(next, label);
+      }
     })();
 
     return () => {
@@ -127,7 +155,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [rideId, user, loadRide]);
+  }, [rideId, user, loadRide, applyRide]);
 
   const otherId =
     ride && user ? (ride.customer_id === user.id ? ride.driver_id : ride.customer_id) : null;
@@ -162,26 +190,34 @@ export function RideContactCard({ rideId }: { rideId: string }) {
     setProfileDone(false);
 
     void (async () => {
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select('id,full_name,phone,avatar_url,role')
-        .eq('id', otherId)
-        .maybeSingle();
-      if (!mounted) return;
-      if (profileError) devLog('[ride-contact] profile load failed', profileError.message);
-      setProfile((profileData as OtherProfile | null) ?? null);
-
-      if (otherIsDriver) {
-        const { data: carData, error: carError } = await supabase
-          .from('driver_profiles')
-          .select('car_model,car_color,car_year,number_plate,car_photo_url')
-          .eq('user_id', otherId)
+      try {
+        const { data: profileData, error: profileError } = await supabase
+          .from('profiles')
+          .select('id,full_name,phone,avatar_url,role')
+          .eq('id', otherId)
           .maybeSingle();
         if (!mounted) return;
-        if (carError) devLog('[ride-contact] driver profile load failed', carError.message);
-        setCar((carData as OtherCar | null) ?? null);
+        if (profileError) devLog('[ride-contact] profile load failed', profileError.message);
+        setProfile((profileData as OtherProfile | null) ?? null);
+
+        if (otherIsDriver) {
+          const { data: carData, error: carError } = await supabase
+            .from('driver_profiles')
+            .select('car_model,car_color,car_year,number_plate,car_photo_url')
+            .eq('user_id', otherId)
+            .maybeSingle();
+          if (!mounted) return;
+          if (carError) devLog('[ride-contact] driver profile load failed', carError.message);
+          setCar((carData as OtherCar | null) ?? null);
+        }
+      } catch (error) {
+        devLog(
+          '[ride-contact] participant load failed',
+          error instanceof Error ? error.message : String(error),
+        );
+      } finally {
+        if (mounted) setProfileDone(true);
       }
-      if (mounted) setProfileDone(true);
     })();
 
     return () => {
