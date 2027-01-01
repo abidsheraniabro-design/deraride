@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MapView } from './MapView';
+import { useFocusedState } from '@/hooks/useFocusedState';
 import { haversineKm, type Coordinates } from '@/lib/location';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { useRideLiveLocation } from '@/lib/rideLive';
@@ -32,55 +34,58 @@ export function RideLiveMiniMap({ rideId }: { rideId: string }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
+  const focused = useFocusedState();
   const [ride, setRide] = useState<RideRow | null>(null);
   const [expanded, setExpanded] = useState(false);
 
-  useEffect(() => {
-    if (!rideId || !user) return;
-    let mounted = true;
-    let channel: RealtimeChannel | null = null;
-    const label = `ride-live-mini:${rideId}`;
+  useFocusEffect(
+    useCallback(() => {
+      if (!rideId || !user) return;
+      let mounted = true;
+      let channel: RealtimeChannel | null = null;
+      const label = `ride-live-mini:${rideId}`;
 
-    const loadRide = async () => {
-      const { data } = await supabase
-        .from('rides')
-        .select('id,status,customer_id,driver_id,pickup_lat,pickup_lng,drop_lat,drop_lng')
-        .eq('id', rideId)
-        .maybeSingle();
-      if (mounted && data) setRide(data as RideRow);
-    };
+      const loadRide = async () => {
+        const { data } = await supabase
+          .from('rides')
+          .select('id,status,customer_id,driver_id,pickup_lat,pickup_lng,drop_lat,drop_lng')
+          .eq('id', rideId)
+          .maybeSingle();
+        if (mounted && data) setRide(data as RideRow);
+      };
 
-    void loadRide();
-    // 5s fallback so the mini-map still appears/updates without Realtime.
-    const poll = setInterval(() => {
-      if (mounted) void loadRide();
-    }, 5000);
+      void loadRide();
+      // 5s fallback so the mini-map still appears/updates without Realtime.
+      const poll = setInterval(() => {
+        if (mounted) void loadRide();
+      }, 5000);
 
-    void (async () => {
-      const authed = await ensureRealtimeAuth(label);
-      if (!mounted || !authed) return;
-      const next = supabase
-        .channel(`ride-live-mini-${rideId}`)
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
-          payload => {
-            if (!mounted) return;
-            logRealtimePayload(label, payload);
-            const row = payload.new as Partial<RideRow>;
-            setRide(previous => (previous ? { ...previous, ...row } : (row as RideRow)));
-          },
-        );
-      channel = next;
-      observeChannel(next, label);
-    })();
+      void (async () => {
+        const authed = await ensureRealtimeAuth(label);
+        if (!mounted || !authed) return;
+        const next = supabase
+          .channel(`ride-live-mini-${rideId}`)
+          .on(
+            'postgres_changes',
+            { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
+            payload => {
+              if (!mounted) return;
+              logRealtimePayload(label, payload);
+              const row = payload.new as Partial<RideRow>;
+              setRide(previous => (previous ? { ...previous, ...row } : (row as RideRow)));
+            },
+          );
+        channel = next;
+        observeChannel(next, label);
+      })();
 
-    return () => {
-      mounted = false;
-      clearInterval(poll);
-      if (channel) void supabase.removeChannel(channel);
-    };
-  }, [rideId, user]);
+      return () => {
+        mounted = false;
+        clearInterval(poll);
+        if (channel) void supabase.removeChannel(channel);
+      };
+    }, [rideId, user]),
+  );
 
   const role = ride && user && ride.customer_id === user.id ? 'customer' : 'driver';
   const active = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
@@ -89,7 +94,7 @@ export function RideLiveMiniMap({ rideId }: { rideId: string }) {
     role,
     userId: user?.id,
     driverId: ride?.driver_id ?? null,
-    active: Boolean(active && ride),
+    active: Boolean(focused && active && ride),
   });
 
   const pickup = useMemo<Coordinates | null>(

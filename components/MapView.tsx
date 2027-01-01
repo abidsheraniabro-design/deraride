@@ -1,8 +1,32 @@
-import { useCallback, useEffect, useRef } from 'react';
-import { View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AppState,
+  Keyboard,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { MapMarker } from '@/lib/discovery';
 import type { Coordinates } from '@/lib/location';
+import {
+  decideMapSend,
+  mergeMapPayload,
+  type MapSendCandidate,
+  type MapSendSnapshot,
+} from '@/lib/mapPayload';
+
+const MAP_LOAD_TIMEOUT_MS = 9000;
+
+const EMPTY_SNAPSHOT: MapSendSnapshot = {
+  lastSentAt: 0,
+  lastStructuralKey: '',
+  lastBasePayload: '',
+  lastRouteJson: '__none__',
+};
 
 // Leaflet + OpenStreetMap inside a WebView: no Google Maps SDK, no API key, no billing,
 // and no native map view that can crash a release build. The page posts map taps back to
@@ -44,15 +68,28 @@ const MAP_HTML = `<!DOCTYPE html>
 <body>
 <div id="map"></div>
 <div id="fallback">The map needs an internet connection to load OpenStreetMap tiles. Your location and booking still work.</div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+window.__leafletLoadError = function () {
+  try {
+    var fallback = document.getElementById('fallback');
+    if (fallback) {
+      fallback.textContent = 'Map failed to load — check your internet connection.';
+      fallback.style.display = 'flex';
+    }
+    if (window.ReactNativeWebView) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'load_error', message: 'Leaflet failed to load' }));
+    }
+  } catch (error) {}
+};
+</script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" onerror="window.__leafletLoadError && window.__leafletLoadError()"></script>
 <script>
 (function () {
   function post(message) {
     if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(message));
   }
   if (!window.L) {
-    document.getElementById('fallback').style.display = 'flex';
-    post({ type: 'error', message: 'Leaflet failed to load' });
+    window.__leafletLoadError();
     return;
   }
 
@@ -63,6 +100,28 @@ const MAP_HTML = `<!DOCTYPE html>
     maxZoom: 19,
     attribution: '&copy; OpenStreetMap contributors'
   }).addTo(map);
+
+  window.__resize = function () {
+    try {
+      map.invalidateSize();
+    } catch (error) {}
+  };
+
+  var resizeTimer = null;
+  function scheduleResize() {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      resizeTimer = null;
+      window.__resize();
+    }, 40);
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    try {
+      var mapObserver = new ResizeObserver(scheduleResize);
+      mapObserver.observe(document.getElementById('map'));
+    } catch (error) {}
+  }
+  window.addEventListener('resize', scheduleResize);
 
   function pin(color, driver, kind) {
     var kindClass = kind ? ' pin-' + kind : '';
@@ -238,6 +297,8 @@ type Props = {
   /** Use dark map tiles/background for Midnight Drive and Royal Dusk. */
   mapDark?: boolean;
   mapBackground?: string;
+  /** Changing this value asks the map to re-measure its layout (e.g. OTP modal closed). */
+  invalidateKey?: string | number | boolean | null;
 };
 
 export function MapView({
@@ -255,10 +316,23 @@ export function MapView({
   onPress,
   mapDark,
   mapBackground,
+  invalidateKey,
 }: Props) {
   const webRef = useRef<WebView>(null);
   const readyRef = useRef(false);
-  const lastPayloadRef = useRef('');
+  const snapshotRef = useRef<MapSendSnapshot>({ ...EMPTY_SNAPSHOT });
+  const candidateRef = useRef<MapSendCandidate>({
+    basePayload: '{}',
+    routeJson: 'null',
+    structuralKey: '',
+  });
+  const sendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastInvalidateKeyRef = useRef(invalidateKey);
+
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const cleanMarkers = (markers ?? []).map(marker => ({
     id: marker.id,
@@ -268,59 +342,209 @@ export function MapView({
     label: marker.label,
   }));
   const hasMarkers = cleanMarkers.length > 0;
+  const resolvedFit = fit ?? (Boolean(drop) || hasMarkers);
+  const resolvedFitMarkers = fitMarkers ?? true;
+  const resolvedRecenter = recenter ?? !drop;
+  const resolvedBackground = mapBackground ?? '#e8eef3';
 
-  const payload = JSON.stringify({
+  const routeJson = JSON.stringify(route && route.length > 1 ? route : null);
+  const structuralKey = JSON.stringify({
+    fitToken: fitToken ?? null,
+    fit: resolvedFit,
+    fitMarkers: resolvedFitMarkers,
+    recenter: resolvedRecenter,
+    dark: Boolean(mapDark),
+    mapBackground: resolvedBackground,
+    pickup: pickup || null,
+    drop: drop || null,
+    markers: cleanMarkers,
+  });
+  const basePayload = JSON.stringify({
     center,
     pickup: pickup || null,
     driver: driver || null,
     customer: customer || null,
     drop: drop || null,
-    route: route && route.length > 1 ? route : null,
     markers: cleanMarkers,
-    fitMarkers: fitMarkers ?? true,
-    fit: fit ?? (Boolean(drop) || hasMarkers),
+    fitMarkers: resolvedFitMarkers,
+    fit: resolvedFit,
     fitToken: fitToken ?? null,
-    recenter: recenter ?? !drop,
+    recenter: resolvedRecenter,
     dark: Boolean(mapDark),
-    mapBackground: mapBackground ?? '#e8eef3',
+    mapBackground: resolvedBackground,
   });
+  const candidate = useMemo<MapSendCandidate>(
+    () => ({ basePayload, routeJson, structuralKey }),
+    [basePayload, routeJson, structuralKey],
+  );
 
-  const send = useCallback(() => {
+  const clearSendTimer = useCallback(() => {
+    if (sendTimerRef.current) {
+      clearTimeout(sendTimerRef.current);
+      sendTimerRef.current = null;
+    }
+  }, []);
+
+  const clearLoadTimer = useCallback(() => {
+    if (loadTimerRef.current) {
+      clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+    }
+  }, []);
+
+  const deliver = useCallback((next: MapSendCandidate, includeRoute: boolean) => {
     if (!readyRef.current) return;
-    const script = `window.__update && window.__update(${payload}); true;`;
-    webRef.current?.injectJavaScript(script);
-    lastPayloadRef.current = payload;
-  }, [payload]);
+    const merged = mergeMapPayload(next.basePayload, next.routeJson, includeRoute);
+    webRef.current?.injectJavaScript(`window.__update && window.__update(${merged}); true;`);
+    snapshotRef.current = {
+      lastSentAt: Date.now(),
+      lastStructuralKey: next.structuralKey,
+      lastBasePayload: next.basePayload,
+      lastRouteJson: includeRoute ? next.routeJson : snapshotRef.current.lastRouteJson,
+    };
+  }, []);
+
+  const applyCandidate = useCallback(
+    (next: MapSendCandidate, force = false) => {
+      if (!readyRef.current) return;
+      if (force) snapshotRef.current = { ...EMPTY_SNAPSHOT };
+      const decision = decideMapSend(snapshotRef.current, next, Date.now());
+      if (decision.send) {
+        clearSendTimer();
+        deliver(next, decision.includeRoute);
+        return;
+      }
+      if (decision.delayMs > 0) {
+        clearSendTimer();
+        sendTimerRef.current = setTimeout(() => {
+          sendTimerRef.current = null;
+          applyCandidateRef.current(candidateRef.current);
+        }, decision.delayMs);
+      }
+    },
+    [clearSendTimer, deliver],
+  );
+  const applyCandidateRef = useRef(applyCandidate);
+  applyCandidateRef.current = applyCandidate;
+
+  const resizeSoon = useCallback((delayMs = 80) => {
+    if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+    resizeTimerRef.current = setTimeout(() => {
+      resizeTimerRef.current = null;
+      if (!readyRef.current) return;
+      webRef.current?.injectJavaScript('window.__resize && window.__resize(); true;');
+    }, delayMs);
+  }, []);
 
   useEffect(() => {
-    if (payload !== lastPayloadRef.current) send();
-  }, [payload, send]);
+    candidateRef.current = candidate;
+    applyCandidate(candidate);
+  }, [candidate, applyCandidate]);
 
-  const handleMessage = useCallback((event: WebViewMessageEvent) => {
-    try {
-      const data = JSON.parse(event.nativeEvent.data) as {
-        type?: string;
-        latitude?: number;
-        longitude?: number;
-      };
-      if (data.type === 'ready') {
-        readyRef.current = true;
-        send();
-      } else if (data.type === 'updated') {
-        readyRef.current = true;
-      }
-      if (data.type === 'tap' && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
-        onPress?.({ latitude: data.latitude, longitude: data.longitude });
-      }
-    } catch {
-      // Ignore malformed messages from the page.
-    }
-  }, [onPress, send]);
+  // Give the WebView a bounded time to load Leaflet; otherwise surface a
+  // visible retry state instead of a blank map.
+  useEffect(() => {
+    clearLoadTimer();
+    setLoadError(null);
+    readyRef.current = false;
+    snapshotRef.current = { ...EMPTY_SNAPSHOT };
+    loadTimerRef.current = setTimeout(() => {
+      loadTimerRef.current = null;
+      if (!readyRef.current) setLoadError('Map failed to load');
+    }, MAP_LOAD_TIMEOUT_MS);
+    return () => clearLoadTimer();
+  }, [reloadKey, clearLoadTimer]);
 
-  const background = mapBackground ?? '#e8eef3';
+  useEffect(
+    () => () => {
+      clearSendTimer();
+      clearLoadTimer();
+      if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+    },
+    [clearSendTimer, clearLoadTimer],
+  );
+
+  const retry = useCallback(() => {
+    clearSendTimer();
+    clearLoadTimer();
+    readyRef.current = false;
+    snapshotRef.current = { ...EMPTY_SNAPSHOT };
+    setLoadError(null);
+    setReloadKey(previous => previous + 1);
+  }, [clearLoadTimer, clearSendTimer]);
+
+  const onLayout = useCallback(() => {
+    resizeSoon(60);
+  }, [resizeSoon]);
+
+  useFocusEffect(
+    useCallback(() => {
+      resizeSoon(120);
+    }, [resizeSoon]),
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') resizeSoon(150);
+    });
+    return () => subscription.remove();
+  }, [resizeSoon]);
+
+  useEffect(() => {
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const subscription = Keyboard.addListener(hideEvent, () => resizeSoon(180));
+    return () => subscription.remove();
+  }, [resizeSoon]);
+
+  useEffect(() => {
+    if (lastInvalidateKeyRef.current === invalidateKey) return;
+    lastInvalidateKeyRef.current = invalidateKey;
+    resizeSoon(220);
+  }, [invalidateKey, resizeSoon]);
+
+  const handleMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      try {
+        const data = JSON.parse(event.nativeEvent.data) as {
+          type?: string;
+          latitude?: number;
+          longitude?: number;
+          message?: string;
+        };
+        if (data.type === 'ready') {
+          readyRef.current = true;
+          clearLoadTimer();
+          setLoadError(null);
+          snapshotRef.current = { ...EMPTY_SNAPSHOT };
+          applyCandidate(candidateRef.current, true);
+        } else if (data.type === 'updated') {
+          readyRef.current = true;
+          clearLoadTimer();
+        } else if (data.type === 'load_error') {
+          readyRef.current = false;
+          clearLoadTimer();
+          setLoadError(data.message || 'Map failed to load');
+        } else if (data.type === 'tap' && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+          onPress?.({ latitude: data.latitude, longitude: data.longitude });
+        }
+      } catch {
+        // Ignore malformed messages from the page.
+      }
+    },
+    [applyCandidate, clearLoadTimer, onPress],
+  );
+
+  const handleLoadEnd = useCallback(() => {
+    readyRef.current = true;
+    clearLoadTimer();
+    snapshotRef.current = { ...EMPTY_SNAPSHOT };
+    applyCandidate(candidateRef.current, true);
+  }, [applyCandidate, clearLoadTimer]);
+
   return (
-    <View style={{ flex: 1, backgroundColor: background }}>
+    <View style={{ flex: 1, backgroundColor: backgroundValue(mapBackground) }} onLayout={onLayout}>
       <WebView
+        key={reloadKey}
         ref={webRef}
         source={{ html: MAP_HTML, baseUrl: 'https://deraride.local' }}
         originWhitelist={['*']}
@@ -328,11 +552,8 @@ export function MapView({
         domStorageEnabled
         setSupportMultipleWindows={false}
         mixedContentMode="always"
-        style={{ flex: 1, backgroundColor: background }}
-        onLoadEnd={() => {
-          readyRef.current = true;
-          send();
-        }}
+        style={{ flex: 1, backgroundColor: backgroundValue(mapBackground) }}
+        onLoadEnd={handleLoadEnd}
         onMessage={handleMessage}
         onShouldStartLoadWithRequest={request => (
           request.url.startsWith('about:') ||
@@ -343,6 +564,51 @@ export function MapView({
           request.url.startsWith('https://tile.openstreetmap.org')
         )}
       />
+      {loadError ? (
+        <View style={styles.errorOverlay} pointerEvents="auto">
+          <Text style={styles.errorTitle}>Map failed to load</Text>
+          <Pressable
+            onPress={retry}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading map"
+            style={styles.retryButton}
+          >
+            <Text style={styles.retryLabel}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
+
+function backgroundValue(mapBackground?: string) {
+  return mapBackground ?? '#e8eef3';
+}
+
+const styles = StyleSheet.create({
+  errorOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    padding: 20,
+    backgroundColor: 'rgba(232,238,243,0.94)',
+  },
+  errorTitle: {
+    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  retryButton: {
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: '#1f8a70',
+  },
+  retryLabel: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+});

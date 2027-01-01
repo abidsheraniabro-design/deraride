@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { BottomTabBar, useAboveTabBarOffset } from '@/components/BottomTabBar';
@@ -16,7 +16,7 @@ import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideStartOtpModal } from '@/components/RideStartOtpModal';
 import { ScenicHero } from '@/components/ScenicBackdrop';
 import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
-import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
+import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
 import { placeText } from '@/lib/contact';
 import { cancelRide, releaseRide } from '@/lib/rideActions';
 import { notifyRideCancelled } from '@/lib/rideSession';
@@ -126,13 +126,7 @@ export default function Dashboard() {
   const requestSoundEnabled = useSoundStore(s => s.rideRequestSound);
   const { ride: activeRide, setRide: setActiveRide, refresh: refreshActiveRide, markCancelled } =
     useDriverActiveRide(user?.id);
-  const {
-    status: realtimeStatus,
-    setStatus: setRealtimeStatus,
-    lastEventAt,
-    lastEventType,
-    markEvent,
-  } = useRealtimeDebug();
+  const { setStatus: setRealtimeStatus, markEvent } = useRealtimeDebugActions('requests');
   const seenRideIds = useRef(new Set<string>());
   const incomingRef = useRef<Ride | null>(null);
   const ridesRef = useRef<Ride[]>([]);
@@ -148,6 +142,16 @@ export default function Dashboard() {
     setIncomingState(ride);
     if (!ride) setAlertRideId(null);
   }, []);
+
+  const closeOtp = useCallback(() => setOtpRide(null), []);
+  const handleOtpStarted = useCallback(
+    (started: Ride) => {
+      setActiveRide(started);
+      setOtpRide(null);
+      setPanelOpen(false);
+    },
+    [setActiveRide],
+  );
 
   const clearIncoming = useCallback(() => {
     incomingRef.current = null;
@@ -236,7 +240,8 @@ export default function Dashboard() {
     [clearIncoming, user],
   );
 
-  useEffect(() => {
+  useFocusEffect(
+    useCallback(() => {
     if (!user) return;
     let mounted = true;
     let channel: RealtimeChannel | null = null;
@@ -400,15 +405,16 @@ export default function Dashboard() {
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [
-    user,
-    applyPendingRide,
-    removePendingRide,
-    clearIncoming,
-    setIncoming,
-    markEvent,
-    setRealtimeStatus,
-  ]);
+    }, [
+      user,
+      applyPendingRide,
+      removePendingRide,
+      clearIncoming,
+      setIncoming,
+      markEvent,
+      setRealtimeStatus,
+    ]),
+  );
 
   // Snoozed Hide/Skip requests automatically become eligible to re-alert
   // after 3 minutes if they are still pending, without leaving the list.
@@ -692,12 +698,7 @@ export default function Dashboard() {
           </LinearGradient>
         </Pressable>
       </View>
-      <RealtimeDebugLine
-        label="requests"
-        status={realtimeStatus}
-        lastEventAt={lastEventAt}
-        lastEventType={lastEventType}
-      />
+      <RealtimeDebugLine label="requests" />
       <DriverScoreBadge driverId={user.id} />
       <DriverEarningsSummary driverId={user.id} refreshKey={activeRide ? 1 : 2} />
       <View style={styles.sectionHeader}>
@@ -810,12 +811,8 @@ export default function Dashboard() {
     <RideStartOtpModal
       visible={Boolean(otpRide)}
       rideId={otpRide?.id ?? ''}
-      onClose={() => setOtpRide(null)}
-      onStarted={started => {
-        setActiveRide(started);
-        setOtpRide(null);
-        setPanelOpen(false);
-      }}
+      onClose={closeOtp}
+      onStarted={handleOtpStarted}
     />
 
     <DriverRequestPopup

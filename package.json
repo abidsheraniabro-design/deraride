@@ -1,6 +1,6 @@
 {
   "name": "deraride",
-  "version": "1.0.24",
+  "version": "1.0.25",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -43,6 +43,8 @@
   },
   "devDependencies": {
     "@types/react": "~19.1.10",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~10.0.0",
     "typescript": "~5.9.2"
   }
 }

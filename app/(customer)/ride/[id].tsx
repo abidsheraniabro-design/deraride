@@ -19,7 +19,8 @@ import { RatingModal } from '@/components/RatingModal';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideContactCard } from '@/components/RideContactCard';
 import { RideSafetyActions } from '@/components/RideSafetyActions';
-import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
+import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
+import { useFocusedState } from '@/hooks/useFocusedState';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
@@ -38,6 +39,8 @@ import {
   type RideDriverSummary,
 } from '@/lib/rideShare';
 import { routeBetween } from '@/lib/routing';
+import { useRegisterRideScreenMounted } from '@/lib/rideScreenPresence';
+import { shouldApplyRide } from '@/lib/rideSync';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
 import { useAuthStore } from '@/store/authStore';
@@ -61,6 +64,12 @@ export default function CustomerRide() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const [ride, setRide] = useState<Ride>();
+  const rideRef = useRef<Ride | undefined>(undefined);
+  const realtimeStampRef = useRef(0);
+  const setRideState = useCallback((next: Ride | undefined) => {
+    rideRef.current = next;
+    setRide(next);
+  }, []);
   const [cancelling, setCancelling] = useState(false);
   const [ratingOpen, setRatingOpen] = useState(false);
   const [driverSummary, setDriverSummary] = useState<RideDriverSummary>(EMPTY_DRIVER_SUMMARY);
@@ -75,13 +84,9 @@ export default function CustomerRide() {
   const routeKey = useRef('');
   const mountedRef = useRef(true);
   const cancellingRef = useRef(false);
-  const {
-    status: realtimeStatus,
-    setStatus: setRealtimeStatus,
-    lastEventAt,
-    lastEventType,
-    markEvent,
-  } = useRealtimeDebug();
+  const { setStatus: setRealtimeStatus, markEvent } = useRealtimeDebugActions('ride');
+  useRegisterRideScreenMounted();
+  const focused = useFocusedState();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -92,7 +97,8 @@ export default function CustomerRide() {
 
   // Polling + Realtime stay alive together. searchAttempt re-runs this effect
   // when the customer taps Retry after the 15s searching safety timeout.
-  useEffect(() => {
+  useFocusEffect(
+    useCallback(() => {
     if (!id) return;
     let mounted = true;
     let channel: RealtimeChannel | null = null;
@@ -100,18 +106,21 @@ export default function CustomerRide() {
     const label = `customer-ride:${id}`;
 
     const applyRide = (row: Ride) => {
-      if (!mounted) return;
+      if (!mounted) return false;
+      if (!shouldApplyRide(rideRef.current, row)) return false;
       terminal = row.status === 'completed' || row.status === 'cancelled';
-      setRide(previous => {
-        if (!previous) return row;
-        return JSON.stringify(previous) === JSON.stringify(row) ? previous : row;
-      });
+      setRideState(row);
+      return true;
     };
 
     const loadRide = async () => {
+      const startedAt = Date.now();
       try {
         const { data, error } = await supabase.from('rides').select('*').eq('id', id).maybeSingle();
         if (!mounted) return;
+        // A Realtime event arrived while this request was in flight: its row
+        // is newer than the poll snapshot.
+        if (realtimeStampRef.current > startedAt) return;
         if (error) {
           devLog('[customer-ride] fallback fetch failed', error.message);
           setLoadError(previous => previous || error.message || 'Could not load your ride.');
@@ -159,12 +168,12 @@ export default function CustomerRide() {
             { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
             payload => {
               if (!mounted) return;
+              realtimeStampRef.current = Date.now();
               logRealtimePayload(label, payload);
               const row = payload.new as Ride;
               if (row?.id) {
                 setLoadError('');
-                applyRide(row);
-                markEvent(payload.eventType ?? 'UPDATE');
+                if (applyRide(row)) markEvent(payload.eventType ?? 'UPDATE');
               }
             },
           );
@@ -191,7 +200,8 @@ export default function CustomerRide() {
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [id, markEvent, setRealtimeStatus, searchAttempt]);
+    }, [id, markEvent, setRideState, setRealtimeStatus, searchAttempt]),
+  );
 
   useEffect(() => {
     if (!ride?.driver_id) {
@@ -254,7 +264,7 @@ export default function CustomerRide() {
     role: 'customer',
     userId: user?.id,
     driverId: ride?.driver_id ?? null,
-    active: isActive,
+    active: focused && isActive,
   });
 
   useEffect(() => {
@@ -356,7 +366,8 @@ export default function CustomerRide() {
     // Optimistically clear local state/caches and leave immediately; the RPC
     // result is handled in the background so Cancel always responds at once.
     notifyRideCancelled(targetId);
-    setRide(previous =>
+    const previous = rideRef.current;
+    setRideState(
       previous && previous.id === targetId
         ? {
             ...previous,
@@ -515,8 +526,14 @@ export default function CustomerRide() {
   const mapCenter = live.driver ?? pickup ?? drop ?? undefined;
   const distanceToPickup =
     live.driver && pickup ? haversineKm(live.driver, pickup) : null;
+  const routeTarget = ride.status === 'in_progress' ? drop : pickup;
+  const routeTargetKey = routeTarget
+    ? `${routeTarget.latitude.toFixed(4)},${routeTarget.longitude.toFixed(4)}`
+    : '';
   const mapFitToken = [
     id,
+    ride.status,
+    routeTargetKey,
     ride.driver_id ?? 'unassigned',
     live.driver ? 'driver-live' : 'waiting-driver',
     pickup ? `${pickup.latitude.toFixed(4)},${pickup.longitude.toFixed(4)}` : '',
@@ -543,12 +560,7 @@ export default function CustomerRide() {
         </View>
       </View>
 
-      <RealtimeDebugLine
-        label="ride"
-        status={realtimeStatus}
-        lastEventAt={lastEventAt}
-        lastEventType={lastEventType}
-      />
+      <RealtimeDebugLine label="ride" />
 
       <View style={styles.mapBox}>
         {mapCenter ? (
@@ -577,7 +589,7 @@ export default function CustomerRide() {
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 34 }]}
         showsVerticalScrollIndicator={false}
       >
         {ride.status === 'pending' && searchTimedOut ? (
