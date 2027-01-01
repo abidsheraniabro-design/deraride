@@ -110,3 +110,93 @@ export async function setDriverLive(
     );
   if (error) throw error;
 }
+
+export type SubscribeWithRetryOptions = {
+  label: string;
+  baseTopic: string;
+  build: (topic: string) => RealtimeChannel;
+  onStatus?: (status: RealtimeChannelStatus, err?: Error | null) => void;
+  maxRetries?: number;
+};
+
+/**
+ * Resilient postgres_changes subscription:
+ * - re-authenticates the Realtime socket before each attempt;
+ * - uses a fresh unique topic per attempt so a stale/errored channel from a
+ *   previous focus/blur can never block the next subscribe with CHANNEL_ERROR;
+ * - removes the failed channel and retries with backoff on CHANNEL_ERROR,
+ *   TIMED_OUT or CLOSED;
+ * - returns a synchronous cleanup that stops retries and removes the channel.
+ */
+export function subscribeRealtimeChannel({
+  label,
+  baseTopic,
+  build,
+  onStatus,
+  maxRetries = 4,
+}: SubscribeWithRetryOptions): () => void {
+  let closed = false;
+  let attempt = 0;
+  let channel: RealtimeChannel | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function cleanupChannel() {
+    const old = channel;
+    channel = null;
+    if (old) {
+      void supabase.removeChannel(old).catch(error => {
+        devLog(`[realtime:${label}] removeChannel failed`, error instanceof Error ? error.message : String(error));
+      });
+    }
+  }
+
+  function scheduleRetry() {
+    if (closed || attempt >= maxRetries) return;
+    attempt += 1;
+    const delay = Math.min(8000, 600 * 2 ** (attempt - 1));
+    devLog(`[realtime:${label}] retry ${attempt}/${maxRetries} in ${delay}ms`);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void connect();
+    }, delay);
+  }
+
+  async function connect() {
+    if (closed) return;
+    onStatus?.('AUTHENTICATING');
+    const authed = await ensureRealtimeAuth(label);
+    if (closed) return;
+    if (!authed) {
+      onStatus?.('CHANNEL_ERROR');
+      scheduleRetry();
+      return;
+    }
+    if (closed) return;
+    const current = build(`${baseTopic}-${attempt}-${Date.now().toString(36)}`);
+    channel = current;
+    current.subscribe((status, err) => {
+      if (closed || channel !== current) return;
+      const typed = status as RealtimeChannelStatus;
+      onStatus?.(typed, err ?? null);
+      if (typed === 'SUBSCRIBED') {
+        attempt = 0;
+        return;
+      }
+      if (typed === 'CHANNEL_ERROR' || typed === 'TIMED_OUT' || typed === 'CLOSED') {
+        cleanupChannel();
+        scheduleRetry();
+      }
+    });
+  }
+
+  void connect();
+
+  return () => {
+    closed = true;
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    cleanupChannel();
+  };
+}

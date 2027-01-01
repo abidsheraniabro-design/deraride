@@ -101,6 +101,8 @@ export function NeonRing({
     outputRange: [0.35, 0.95],
   });
 
+  if (width <= 1 || height <= 1) return null;
+
   return (
     <View
       pointerEvents="none"

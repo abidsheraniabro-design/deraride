@@ -257,7 +257,7 @@ function TabButton({
   useEffect(() => {
     Animated.spring(anim, {
       toValue: selected ? 1 : 0,
-      useNativeDriver: true,
+      useNativeDriver: false,
       speed: 16,
       bounciness: 6,
     }).start();
@@ -267,6 +267,7 @@ function TabButton({
   const iconScale = anim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.82] });
   const labelScale = anim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.06] });
   const labelOpacity = anim.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
+  const labelColor = anim.interpolate({ inputRange: [0, 1], outputRange: [inactiveColor, activeColor] });
 
   return (
     <Pressable
@@ -296,7 +297,7 @@ function TabButton({
         style={[
           styles.tabLabel,
           {
-            color: selected ? activeColor : inactiveColor,
+            color: labelColor,
             opacity: labelOpacity,
             transform: [{ scale: labelScale }],
           },

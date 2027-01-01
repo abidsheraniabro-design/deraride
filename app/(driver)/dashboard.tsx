@@ -12,8 +12,11 @@ import { DriverOnlinePanel } from '@/components/DriverOnlinePanel';
 import { DriverRequestPopup } from '@/components/DriverRequestPopup';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
 import { DriverEarningsSummary } from '@/components/DriverEarningsSummary';
+import { FloatingCarMenu } from '@/components/FloatingCarMenu';
+import { NeonRing } from '@/components/NeonRing';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideStartOtpModal } from '@/components/RideStartOtpModal';
+import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton';
 import { ScenicHero } from '@/components/ScenicBackdrop';
 import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
 import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
@@ -22,13 +25,18 @@ import { cancelRide, releaseRide } from '@/lib/rideActions';
 import { notifyRideCancelled } from '@/lib/rideSession';
 import { supabase } from '@/lib/supabase';
 import { getCurrentLocation, watchLocation, type Coordinates } from '@/lib/location';
+import { resolveOnlineTransition } from '@/lib/onlineTransition';
 import {
-  ensureRealtimeAuth,
   logRealtimePayload,
-  observeChannel,
   setDriverLive,
+  subscribeRealtimeChannel,
 } from '@/lib/realtime';
-import { playCarStartSound, startRideRequestAlert, stopRideRequestAlert } from '@/lib/soundEffects';
+import {
+  playEngineStartSound,
+  startRideRequestAlert,
+  stopEngineStartSound,
+  stopRideRequestAlert,
+} from '@/lib/soundEffects';
 import { useAuthStore } from '@/store/authStore';
 import { useSoundStore } from '@/store/soundStore';
 import { useTheme } from '@/lib/theme';
@@ -109,6 +117,7 @@ export default function Dashboard() {
   const aboveTabOffset = useAboveTabBarOffset();
   const user = useAuthStore(s => s.session?.user);
   const insets = useSafeAreaInsets();
+  const [bubbleBox, setBubbleBox] = useState({ width: 0, height: 0 });
   const [online, setOnline] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -244,7 +253,6 @@ export default function Dashboard() {
     useCallback(() => {
     if (!user) return;
     let mounted = true;
-    let channel: RealtimeChannel | null = null;
     const label = `driver-pending:${user.id}`;
 
     const loadInitial = async () => {
@@ -286,63 +294,56 @@ export default function Dashboard() {
     };
     void loadInitial();
 
-    void (async () => {
-      // Resolve the AsyncStorage session and set the Realtime token BEFORE
-      // creating the channel; otherwise the join has no token and RLS is
-      // never evaluated for this subscriber.
-      const authed = await ensureRealtimeAuth(label);
-      if (!mounted) return;
-      if (!authed) {
-        setRealtimeStatus('CHANNEL_ERROR');
-        return;
-      }
-      const next = supabase
-        .channel(`driver-pending-${user.id}`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'rides', filter: `status=eq.pending` },
-          payload => {
-            if (!mounted) return;
-            logRealtimePayload(label, payload);
-            markEvent(payload.eventType ?? 'INSERT');
-            const ride = payload.new as Ride;
-            if (isPendingRideLive(ride)) applyPendingRide(ride, true);
-            else removePendingRide(ride.id);
-          },
-        )
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'rides' },
-          payload => {
-            if (!mounted) return;
-            logRealtimePayload(label, payload);
-            markEvent(payload.eventType ?? 'UPDATE');
-            const ride = payload.new as Ride;
-            // Keep skipped requests in the list; only non-pending, assigned
-            // or expired rides leave the pool.
-            if (isPendingRideLive(ride)) {
-              applyPendingRide(ride, false);
-            } else {
-              removePendingRide(ride.id);
-            }
-          },
-        )
-        .on(
-          'postgres_changes',
-          { event: 'DELETE', schema: 'public', table: 'rides' },
-          payload => {
-            if (!mounted) return;
-            logRealtimePayload(label, payload);
-            markEvent(payload.eventType ?? 'DELETE');
-            const oldRide = payload.old as Partial<Ride>;
-            if (oldRide?.id) removePendingRide(oldRide.id);
-          },
-        );
-      channel = next;
-      observeChannel(next, label, status => {
+    // Re-auth + unique topic per attempt + clean retry on CHANNEL_ERROR. The
+    // 5-second poll below stays active as the guaranteed fallback.
+    const stopRealtime = subscribeRealtimeChannel({
+      label,
+      baseTopic: `driver-pending-${user.id}`,
+      onStatus: status => {
         if (mounted) setRealtimeStatus(status);
-      });
-    })();
+      },
+      build: topic =>
+        supabase
+          .channel(topic)
+          .on(
+            'postgres_changes',
+            { event: 'INSERT', schema: 'public', table: 'rides', filter: `status=eq.pending` },
+            payload => {
+              if (!mounted) return;
+              logRealtimePayload(label, payload);
+              markEvent(payload.eventType ?? 'INSERT');
+              const ride = payload.new as Ride;
+              if (isPendingRideLive(ride)) applyPendingRide(ride, true);
+              else removePendingRide(ride.id);
+            },
+          )
+          .on(
+            'postgres_changes',
+            { event: 'UPDATE', schema: 'public', table: 'rides' },
+            payload => {
+              if (!mounted) return;
+              logRealtimePayload(label, payload);
+              markEvent(payload.eventType ?? 'UPDATE');
+              const ride = payload.new as Ride;
+              if (isPendingRideLive(ride)) {
+                applyPendingRide(ride, false);
+              } else {
+                removePendingRide(ride.id);
+              }
+            },
+          )
+          .on(
+            'postgres_changes',
+            { event: 'DELETE', schema: 'public', table: 'rides' },
+            payload => {
+              if (!mounted) return;
+              logRealtimePayload(label, payload);
+              markEvent(payload.eventType ?? 'DELETE');
+              const oldRide = payload.old as Partial<Ride>;
+              if (oldRide?.id) removePendingRide(oldRide.id);
+            },
+          ),
+    });
 
     // RLS hides cancelled pending rides from other users, so realtime UPDATE
     // events may not be delivered when a customer cancels. A 5-second fallback
@@ -403,7 +404,7 @@ export default function Dashboard() {
     return () => {
       mounted = false;
       clearInterval(poll);
-      if (channel) void supabase.removeChannel(channel);
+      stopRealtime();
     };
     }, [
       user,
@@ -487,29 +488,79 @@ export default function Dashboard() {
   async function toggleOnline() {
     if (!user || busy) return;
     setBusy(true);
+    const requestedOnline = !online;
     try {
-      if (!online) {
+      if (requestedOnline) {
         const coords = await getCurrentLocation();
         latestCoordsRef.current = coords;
         setDriverCoords(coords);
-        const { data, error } = await supabase.from('driver_profiles').update({ is_online: true }).eq('user_id', user.id).select('user_id').maybeSingle();
+        const { data, error } = await supabase
+          .from('driver_profiles')
+          .update({ is_online: true })
+          .eq('user_id', user.id)
+          .select('user_id')
+          .maybeSingle();
         if (error) throw error;
         if (!data) throw new Error('Complete driver onboarding before going online.');
         await setDriverLive(user.id, coords, true);
-        setOnline(true);
-        // Short bundled car-start effect only after a successful Go Online.
-        void playCarStartSound();
+        const transition = resolveOnlineTransition(online, true, true);
+        setOnline(transition.online);
+        // Play ONLY after the Offline -> Online status update fully succeeded.
+        if (transition.playEngineStart) {
+          try {
+            void playEngineStartSound().catch(() => {});
+          } catch {
+            // Audio must never break the online state.
+          }
+        }
       } else {
-        const { error } = await supabase.from('driver_profiles').update({ is_online: false }).eq('user_id', user.id);
+        const { error } = await supabase
+          .from('driver_profiles')
+          .update({ is_online: false })
+          .eq('user_id', user.id);
         if (error) throw error;
         await setDriverLive(user.id, { latitude: 0, longitude: 0 }, false);
+        const transition = resolveOnlineTransition(online, false, true);
         setAlertRideId(null);
         stopRideRequestAlert();
-        setOnline(false);
+        stopEngineStartSound();
+        setOnline(transition.online);
       }
     } catch (error) {
-      Alert.alert('Could not change status', error instanceof Error ? error.message : 'Check location permission and driver setup.');
-    } finally { setBusy(false); }
+      if (requestedOnline) {
+        // Status update failed: remain offline, make sure no sound lingers.
+        stopEngineStartSound();
+        try {
+          await supabase.from('driver_profiles').update({ is_online: false }).eq('user_id', user.id);
+        } catch {
+          // Best-effort revert.
+        }
+        try {
+          await setDriverLive(user.id, { latitude: 0, longitude: 0 }, false);
+        } catch {
+          // Best-effort revert.
+        }
+        setOnline(false);
+      } else {
+        // Going offline failed: best-effort restore the online status/row.
+        try {
+          await supabase.from('driver_profiles').update({ is_online: true }).eq('user_id', user.id);
+          if (latestCoordsRef.current) {
+            await setDriverLive(user.id, latestCoordsRef.current, true);
+          }
+        } catch {
+          // Best-effort revert.
+        }
+        const transition = resolveOnlineTransition(online, false, false);
+        setOnline(transition.online);
+      }
+      Alert.alert(
+        'Could not change status',
+        error instanceof Error ? error.message : 'Check location permission and driver setup.',
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function acceptRide(ride: Ride) {
@@ -707,7 +758,18 @@ export default function Dashboard() {
           <Text style={styles.countChipText}>{rides.length}</Text>
         </View>
       </View>
-      {loading ? <ActivityIndicator color={colors.primary} /> : rides.length === 0 ? <Text style={styles.emptyText}>No pending requests right now.</Text> : rides.map(ride => {
+      {loading ? (
+        <View style={styles.skeletonList} accessibilityLabel="Loading incoming ride requests">
+          {[0, 1].map(index => (
+            <SkeletonCard key={index} height={142} style={styles.requestSkeleton}>
+              <SkeletonBlock width="82%" height={14} />
+              <SkeletonBlock width="68%" height={14} />
+              <SkeletonBlock width="55%" height={22} radius={10} />
+              <SkeletonBlock height={38} radius={13} />
+            </SkeletonCard>
+          ))}
+        </View>
+      ) : rides.length === 0 ? <Text style={styles.emptyText}>No pending requests right now.</Text> : rides.map(ride => {
         return <View key={ride.id} style={styles.requestCard}>
           <View style={styles.requestTopRow}>
             <View style={styles.routeDotPickup} />
@@ -746,41 +808,112 @@ export default function Dashboard() {
     </ScrollView>
 
     {online || activeRide ? (
-      <Pressable
-        onPress={() => setPanelOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel={`${bubbleTitle}. ${bubbleSubtitle}`}
-        style={[styles.bubble, { bottom: aboveTabOffset }]}
+      <View
+        pointerEvents="box-none"
+        style={[styles.bubbleWrap, { bottom: aboveTabOffset }]}
+        onLayout={event => {
+          const { width, height } = event.nativeEvent.layout;
+          setBubbleBox(prev =>
+            Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+              ? prev
+              : { width, height },
+          );
+        }}
       >
-        <LinearGradient
-          pointerEvents="none"
-          colors={[colors.bottomBarBg, colors.surface, colors.bottomBarBg]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.bubbleGradient}
+        {rides.length > 0 ? (
+          <NeonRing
+            width={Math.max(0, bubbleBox.width) + 8}
+            height={Math.max(0, bubbleBox.height) + 8}
+            radius={30}
+            strokeWidth={2.4}
+            style={styles.bubbleNeon}
+          />
+        ) : null}
+        <Pressable
+          onPress={() => setPanelOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`${bubbleTitle}. ${bubbleSubtitle}`}
+          style={({ pressed }) => [
+            styles.bubble,
+            activeRide
+              ? { backgroundColor: colors.primary, borderColor: colors.accent }
+              : rides.length > 0
+                ? { backgroundColor: colors.accent, borderColor: colors.primary }
+                : { backgroundColor: colors.card, borderColor: colors.primary },
+            pressed && styles.pressed,
+          ]}
         >
           <View
             style={[
               styles.bubbleDot,
               {
-                backgroundColor: activeRide ? colors.warning : rides.length > 0 ? colors.accent : colors.textMuted,
-                shadowColor: activeRide ? colors.warning : colors.accent,
+                backgroundColor: activeRide
+                  ? colors.onPrimary
+                  : rides.length > 0
+                    ? colors.onAccent
+                    : colors.primary,
+                shadowColor: activeRide ? colors.onPrimary : colors.accent,
               },
             ]}
           />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={styles.bubbleTitle}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.bubbleTitle,
+                {
+                  color: activeRide
+                    ? colors.onPrimary
+                    : rides.length > 0
+                      ? colors.onAccent
+                      : colors.text,
+                },
+              ]}
+            >
               {bubbleTitle}
             </Text>
-            <Text numberOfLines={1} style={styles.bubbleSubtitle}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.bubbleSubtitle,
+                {
+                  color: activeRide
+                    ? colors.onPrimary
+                    : rides.length > 0
+                      ? colors.onAccent
+                      : colors.textMuted,
+                },
+              ]}
+            >
               {bubbleSubtitle}
             </Text>
           </View>
-          <View style={styles.bubbleChevron}>
-            <Ionicons name="chevron-up" size={17} color={colors.accent} />
+          <View
+            style={[
+              styles.bubbleChevron,
+              {
+                backgroundColor: activeRide
+                  ? 'rgba(255,255,255,0.22)'
+                  : rides.length > 0
+                    ? 'rgba(4,47,46,0.16)'
+                    : colors.primarySoft,
+              },
+            ]}
+          >
+            <Ionicons
+              name="chevron-up"
+              size={17}
+              color={
+                activeRide
+                  ? colors.onPrimary
+                  : rides.length > 0
+                    ? colors.onAccent
+                    : colors.primary
+              }
+            />
           </View>
-        </LinearGradient>
-      </Pressable>
+        </Pressable>
+      </View>
     ) : null}
 
     <DriverOnlinePanel
@@ -807,6 +940,8 @@ export default function Dashboard() {
       onRelease={ride => void releaseActiveRide(ride)}
       onSaveFare={(ride, value) => void saveActiveFare(ride, value)}
     />
+
+    <FloatingCarMenu role="driver" userId={user.id} />
 
     <RideStartOtpModal
       visible={Boolean(otpRide)}
@@ -1071,27 +1206,40 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       fontWeight: '800',
       fontSize: 13.5,
     },
-    bubble: {
+    skeletonList: {
+      gap: 10,
+    },
+    requestSkeleton: {
+      height: 142,
+      gap: 8,
+      justifyContent: 'center',
+    },
+    bubbleWrap: {
       position: 'absolute',
       left: 14,
       right: 14,
-      borderRadius: 26,
-      overflow: 'hidden',
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.bottomBarBg,
+      zIndex: 20,
       elevation: 12,
-      shadowColor: c.shadow,
-      shadowOpacity: 0.45,
-      shadowRadius: 16,
-      shadowOffset: { width: 0, height: 6 },
     },
-    bubbleGradient: {
+    bubbleNeon: {
+      position: 'absolute',
+      left: -4,
+      top: -4,
+    },
+    bubble: {
+      borderRadius: 26,
+      overflow: 'visible',
+      borderWidth: 2,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 11,
       paddingHorizontal: 16,
       paddingVertical: 13,
+      elevation: 12,
+      shadowColor: '#000000',
+      shadowOpacity: 0.35,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 6 },
     },
     bubbleDot: {
       width: 11,
@@ -1102,14 +1250,13 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       shadowOffset: { width: 0, height: 0 },
     },
     bubbleTitle: {
-      color: '#FFFFFF',
       fontSize: 14,
-      fontWeight: '800',
+      fontWeight: '900',
     },
     bubbleSubtitle: {
-      color: '#BFE8DF',
       fontSize: 11.5,
       marginTop: 1,
+      fontWeight: '600',
     },
     bubbleChevron: {
       width: 30,
@@ -1117,6 +1264,5 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       borderRadius: 15,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: 'rgba(94, 234, 212, 0.14)',
     },
   });
