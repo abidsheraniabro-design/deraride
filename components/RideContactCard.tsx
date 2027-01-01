@@ -20,6 +20,7 @@ import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 import { useFocusedState } from '@/hooks/useFocusedState';
 import { ImagePreviewModal } from './ImagePreviewModal';
+import { SkeletonBlock } from './Skeleton';
 
 type RideRow = {
   id: string;
@@ -63,12 +64,12 @@ const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
 function ContactSkeleton({ styles }: { styles: ReturnType<typeof createStyles> }) {
   return (
     <View style={styles.skeletonCard} accessibilityLabel="Loading ride contact">
-      <View style={styles.skeletonAvatar} />
+      <SkeletonBlock width={46} height={46} radius={23} />
       <View style={styles.skeletonInfo}>
-        <View style={styles.skeletonLine} />
-        <View style={styles.skeletonLineShort} />
+        <SkeletonBlock width="58%" height={11} radius={6} />
+        <SkeletonBlock width="40%" height={9} radius={5} />
       </View>
-      <View style={styles.skeletonPill} />
+      <SkeletonBlock width={52} height={24} radius={12} />
     </View>
   );
 }

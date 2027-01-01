@@ -7,7 +7,7 @@ on:
         description: Build run ID that produced deraride-release-apk
         required: true
       tag:
-        description: Release tag (for example v1.0.25)
+        description: Release tag (for example v1.0.26)
         required: true
       target_sha:
         description: Full commit SHA the release tag should point to (defaults to the dispatched ref)
@@ -78,9 +78,19 @@ jobs:
           if [ -z "$TARGET" ]; then TARGET=$(git rev-parse HEAD); fi
           NOTES=$(mktemp)
           cat > "$NOTES" <<'EOF'
-          Dera Ride v1.0.25 — Ride OTP/realtime jitter fix, map stability and layout fixes
+          Dera Ride v1.0.26 — Profile photo progress, SOS pill, invite link, neon navigation, favourites menu, collapsible maps and skeleton loading
 
-          v1.0.25 fixes:
+          v1.0.26 features and fixes:
+          - Profile photo upload shows real XHR % + progress bar, persistent Upload failed — Retry (retries the same picked photo), Done ✓ + ✓ Uploaded: <filename> pill (photo-<timestamp>.jpg fallback) and auto-hides after ~2.6s; avatar updates immediately.
+          - SOS emergency contacts collapse after save into SOS Contacts (N) • names; tap expands editable rows with Delete/Save, saving collapses back, and no contacts keeps the empty editable state.
+          - Driver pending requests pill uses theme-matched high-contrast solid/accent styling + rotating neon ring; Realtime subscription re-authenticates, uses a unique topic per attempt and removes/retries on CHANNEL_ERROR with backoff while the 5s polling fallback stays active. Offline -> Online plays engine-start.mp3 only after the status update fully succeeds, and failed updates roll back and stop sound.
+          - Main Profile & Settings is read-only identity; phone editing moved to Profile Settings modal with 03XXXXXXXXX / +92XXXXXXXXXX validation. Invite friends uses native Share.share + Copy Link + permanent releases/latest/download/app-release.apk link from lib/appLinks.ts (no signed temporary URLs), with iOS note.
+          - Bottom nav active pill slides/springs between tabs with animated icon/label scale/fade/color + rotating SVG neon ring; safe-area bottom spacing preserved. Collapsible inline Home/ride maps trigger Leaflet invalidateSize on every resize.
+          - Floating draggable car pill with persisted AsyncStorage position, edge peek/restore, door-open animation + door-open.mp3; local Favourite Drivers/Favourite Customers/Favourite Drop Locations (max 5, tap prefills Drop, Call/WhatsApp/Edit/Delete) in a side sheet.
+          - Fixed-height shimmer skeletons for profiles, SOS, requests, discovery, ride cards/screens and score/earnings cards; Home bottom padding/safe-area fixes keep Drop and Book controls clear of the dock.
+          - Version 1.0.26 / versionCode 26; tsc --noEmit and 25 node tests pass. No SQL migration; Firebase/push and booking/RPC contracts unchanged.
+
+          Included from v1.0.25 — Ride OTP/realtime jitter fix, map stability and layout fixes:
           - OTP modal memoized with stable handlers, editable input while verifying, single Android keyboard path; Realtime diagnostics isolated in an external store so events never rerender the ride screen or OTP modal.
           - Shared ride ordering/dedupe helpers ignore mirrored live-coordinate-only updates, reject stale/duplicate updated_at/status rows and add broadcast ts + ~5.5m jitter threshold.
           - Map invalidates on layout, ResizeObserver, keyboard hide, focus regain, app foreground and OTP close; fitToken includes status + route target; location updates throttled to 2.5s; route injected only when changed; Leaflet CDN timeout shows Map failed to load — Retry.

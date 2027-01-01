@@ -3,11 +3,13 @@ import { Vibration } from 'react-native';
 import { devWarn } from './logger';
 
 const NEW_RIDE_SOUND = require('../assets/sounds/new-ride.mp3');
-const CAR_START_SOUND = require('../assets/sounds/car-start.mp3');
+const ENGINE_START_SOUND = require('../assets/sounds/engine-start.mp3');
+const DOOR_OPEN_SOUND = require('../assets/sounds/door-open.mp3');
 const REQUEST_VIBRATION_INTERVAL_MS = 1500;
 
 let newRidePlayer: AudioPlayer | null = null;
-let carStartPlayer: AudioPlayer | null = null;
+let engineStartPlayer: AudioPlayer | null = null;
+let doorOpenPlayer: AudioPlayer | null = null;
 let requestAlertActive = false;
 let requestAlertGeneration = 0;
 let vibrationTimer: ReturnType<typeof setInterval> | null = null;
@@ -28,15 +30,26 @@ function ensureNewRidePlayer(): AudioPlayer | null {
   return newRidePlayer;
 }
 
-function ensureCarStartPlayer(): AudioPlayer | null {
-  if (carStartPlayer) return carStartPlayer;
+function ensureEngineStartPlayer(): AudioPlayer | null {
+  if (engineStartPlayer) return engineStartPlayer;
   try {
-    carStartPlayer = createAudioPlayer(CAR_START_SOUND, { updateInterval: 500 });
+    engineStartPlayer = createAudioPlayer(ENGINE_START_SOUND, { updateInterval: 500 });
   } catch (error) {
-    devWarn('[sounds] could not create car-start player', errorText(error));
+    devWarn('[sounds] could not create engine-start player', errorText(error));
     return null;
   }
-  return carStartPlayer;
+  return engineStartPlayer;
+}
+
+function ensureDoorOpenPlayer(): AudioPlayer | null {
+  if (doorOpenPlayer) return doorOpenPlayer;
+  try {
+    doorOpenPlayer = createAudioPlayer(DOOR_OPEN_SOUND, { updateInterval: 500 });
+  } catch (error) {
+    devWarn('[sounds] could not create door-open player', errorText(error));
+    return null;
+  }
+  return doorOpenPlayer;
 }
 
 /**
@@ -74,9 +87,9 @@ export function startRideRequestAlert(): void {
     const player = ensureNewRidePlayer();
     if (!player) return;
     try {
-      if (carStartPlayer) {
+      if (engineStartPlayer) {
         try {
-          carStartPlayer.pause();
+          engineStartPlayer.pause();
         } catch {
           // Ignore a lingering car-start player; it may not be loaded yet.
         }
@@ -118,18 +131,33 @@ export function stopRideRequestAlert(): void {
   void setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
 }
 
-/** Short non-blocking engine-start/rev effect played only after going online. */
-export async function playCarStartSound(): Promise<void> {
+/** Stop a pending/stale engine-start sound (used when going online fails or goes offline). */
+export function stopEngineStartSound(): void {
+  carStartGeneration += 1;
+  if (!engineStartPlayer) return;
+  try {
+    engineStartPlayer.pause();
+    void engineStartPlayer.seekTo(0).catch(() => {});
+  } catch (error) {
+    devWarn('[sounds] engine stop failed', errorText(error));
+  }
+}
+
+/**
+ * Loud bundled engine-start effect. Call ONLY after an Offline -> Online status
+ * update has fully succeeded; never on launch, offline, or other taps.
+ */
+export async function playEngineStartSound(): Promise<void> {
   const generation = ++carStartGeneration;
   try {
     await setAudioModeAsync({
-      playsInSilentMode: false,
+      playsInSilentMode: true,
       allowsRecording: false,
       interruptionMode: 'mixWithOthers',
       shouldPlayInBackground: false,
     });
     if (requestAlertActive || generation !== carStartGeneration) return;
-    const player = ensureCarStartPlayer();
+    const player = ensureEngineStartPlayer();
     if (!player) return;
     player.loop = false;
     player.volume = 1;
@@ -141,6 +169,33 @@ export async function playCarStartSound(): Promise<void> {
     if (requestAlertActive || generation !== carStartGeneration) return;
     player.play();
   } catch (error) {
-    devWarn('[sounds] car start failed', errorText(error));
+    devWarn('[sounds] engine start failed', errorText(error));
+  }
+}
+
+/** Backwards-compatible alias for older call sites. */
+export const playCarStartSound = playEngineStartSound;
+
+/** Short non-blocking car-door open effect for the floating car menu. */
+export async function playDoorOpenSound(): Promise<void> {
+  try {
+    await setAudioModeAsync({
+      playsInSilentMode: true,
+      allowsRecording: false,
+      interruptionMode: 'mixWithOthers',
+      shouldPlayInBackground: false,
+    });
+    const player = ensureDoorOpenPlayer();
+    if (!player) return;
+    player.loop = false;
+    player.volume = 1;
+    try {
+      await player.seekTo(0);
+    } catch {
+      // Already at the start.
+    }
+    player.play();
+  } catch (error) {
+    devWarn('[sounds] door open failed', errorText(error));
   }
 }

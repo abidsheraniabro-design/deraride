@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { SkeletonBlock } from '@/components/Skeleton';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import {
@@ -68,7 +69,7 @@ export function DriverEarningsSummary({ driverId, refreshKey = 0 }: Props) {
         <Text style={styles.hint}>Completed rides · agreed fare or booked fare</Text>
       </View>
       {loading ? (
-        <ActivityIndicator size="small" color={colors.primary} />
+        <SkeletonBlock width={62} height={26} radius={12} />
       ) : (
         <Pressable
           onPress={() => router.push('/(driver)/earnings')}

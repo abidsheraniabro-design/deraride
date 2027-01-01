@@ -15,11 +15,18 @@ import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
 import { DriverSoundSettings } from '@/components/DriverSoundSettings';
 import { EmergencyContactSetting } from '@/components/EmergencyContactSetting';
+import { FloatingCarMenu } from '@/components/FloatingCarMenu';
 import { ImagePreviewModal } from '@/components/ImagePreviewModal';
+import { InviteFriendsModal } from '@/components/InviteFriendsModal';
 import { NotificationSetting } from '@/components/NotificationSetting';
+import { PhotoUploadStatus } from '@/components/PhotoUploadStatus';
+import { ProfileSettingsModal } from '@/components/ProfileSettingsModal';
 import { RealtimeDebugSettings } from '@/components/RealtimeDebugSettings';
+import { SkeletonBlock } from '@/components/Skeleton';
 import { ThemePicker } from '@/components/ThemePicker';
 import { UpdateSection } from '@/components/UpdateSection';
+import { useAvatarUpload } from '@/hooks/useAvatarUpload';
+import { storePendingFavouriteDrop } from '@/lib/favourites';
 import { signOut } from '@/lib/auth';
 import { devLog } from '@/lib/logger';
 import { supabase } from '@/lib/supabase';
@@ -45,6 +52,10 @@ export default function DriverProfile() {
   const [car, setCar] = useState<DriverCar | null>(null);
   const [loadingCar, setLoadingCar] = useState(true);
   const [preview, setPreview] = useState<{ uri: string; title: string } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const upload = useAvatarUpload(profile?.id, profile?.avatar_url || '');
+  const avatar = upload.previewUri || upload.avatarUrl;
 
   useEffect(() => {
     if (!profile?.id) {
@@ -104,13 +115,14 @@ export default function DriverProfile() {
         </View>
 
         <View style={styles.profileCard}>
-          {profile?.avatar_url ? (
+          <View style={styles.profileTopRow}>
+          {avatar ? (
             <Pressable
-              onPress={() => setPreview({ uri: profile.avatar_url as string, title: 'Driver photo' })}
+              onPress={() => setPreview({ uri: avatar, title: 'Driver photo' })}
               accessibilityRole="imagebutton"
               accessibilityLabel="View driver photo"
             >
-              <Image source={{ uri: profile.avatar_url }} style={styles.avatar} />
+              <Image source={{ uri: avatar }} style={styles.avatar} />
             </Pressable>
           ) : (
             <View style={[styles.avatar, styles.avatarFallback]}>
@@ -127,6 +139,38 @@ export default function DriverProfile() {
               <Text style={styles.roleBadgeText}>Dera Ride driver</Text>
             </View>
           </View>
+          </View>
+        <View style={styles.profileActions}>
+          <Pressable
+            onPress={() => setSettingsOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Open profile settings"
+            style={styles.profileActionBtn}
+          >
+            <Ionicons name="settings-outline" size={15} color={colors.primary} />
+            <Text style={styles.profileActionText}>Profile Settings</Text>
+          </Pressable>
+          <Pressable
+            onPress={upload.choosePhoto}
+            disabled={upload.status === 'uploading'}
+            accessibilityRole="button"
+            accessibilityLabel={avatar ? 'Change driver photo' : 'Add driver photo'}
+            style={[styles.profileActionBtn, upload.status === 'uploading' && styles.disabledBtn]}
+          >
+            <Ionicons name="camera-outline" size={15} color={colors.primary} />
+            <Text style={styles.profileActionText}>
+              {avatar ? 'Change photo' : 'Add photo'}
+            </Text>
+          </Pressable>
+        </View>
+        <PhotoUploadStatus
+          status={upload.status}
+          progress={upload.progress}
+          uploadedName={upload.uploadedName}
+          errorMessage={upload.errorMessage}
+          stage={upload.stage}
+          onRetry={upload.retry}
+        />
         </View>
 
         <View style={styles.carCard}>
@@ -147,9 +191,13 @@ export default function DriverProfile() {
           </View>
 
           {loadingCar ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator size="small" color={colors.primary} />
-              <Text style={styles.cardHint}>Loading car details…</Text>
+            <View style={styles.carSkeleton} accessibilityLabel="Loading car details">
+              <SkeletonBlock width={108} height={82} radius={14} />
+              <View style={styles.carSkeletonLines}>
+                <SkeletonBlock width="72%" height={15} />
+                <SkeletonBlock width="48%" height={12} />
+                <SkeletonBlock width={64} height={20} radius={8} />
+              </View>
             </View>
           ) : car ? (
             <View style={styles.carBody}>
@@ -201,6 +249,22 @@ export default function DriverProfile() {
         </View>
 
         <View style={styles.quickActions}>
+          <Pressable
+            onPress={() => setInviteOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Invite friends to Dera Ride"
+            style={styles.quickAction}
+          >
+            <View style={[styles.quickIcon, { backgroundColor: colors.accentSoft }]}>
+              <Ionicons name="share-social-outline" size={19} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.quickTitle}>Invite friends</Text>
+              <Text style={styles.quickHint}>Share the latest APK download link</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </Pressable>
+          <View style={styles.quickDivider} />
           <Pressable
             onPress={() => router.push('/(driver)/earnings')}
             accessibilityRole="button"
@@ -265,6 +329,19 @@ export default function DriverProfile() {
       </ScrollView>
 
       <BottomTabBar role="driver" active="profile" />
+      <FloatingCarMenu
+        role="driver"
+        userId={profile?.id}
+        onPickDrop={place => {
+          if (profile?.id) void storePendingFavouriteDrop(profile.id, place);
+        }}
+      />
+      <ProfileSettingsModal
+        visible={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        roleLabel="Driver"
+      />
+      <InviteFriendsModal visible={inviteOpen} onClose={() => setInviteOpen(false)} />
 
       <ImagePreviewModal
         visible={Boolean(preview)}
@@ -339,14 +416,17 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       borderWidth: 1,
       borderColor: c.border,
       padding: 15,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 13,
+      gap: 11,
       shadowColor: c.shadow,
       shadowOpacity: 0.07,
       shadowRadius: 12,
       shadowOffset: { width: 0, height: 5 },
       elevation: 3,
+    },
+    profileTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 13,
     },
     avatar: {
       width: 66,
@@ -441,6 +521,42 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       alignItems: 'center',
       gap: 8,
       paddingVertical: 8,
+    },
+    carSkeleton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      height: 82,
+    },
+    carSkeletonLines: {
+      flex: 1,
+      gap: 8,
+    },
+    profileActions: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 2,
+    },
+    profileActionBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 10,
+      paddingHorizontal: 8,
+      borderRadius: 12,
+      backgroundColor: c.primarySoft,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    profileActionText: {
+      color: c.primary,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    disabledBtn: {
+      opacity: 0.65,
     },
     carBody: {
       flexDirection: 'row',

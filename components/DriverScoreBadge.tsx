@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SkeletonBlock } from '@/components/Skeleton';
 import { Ionicons } from '@expo/vector-icons';
 import { formatTime } from './ChatBubble';
 import { supabase } from '@/lib/supabase';
@@ -71,7 +72,7 @@ export function DriverScoreBadge({ driverId, showReviews = false }: Props) {
       <View style={styles.ring}>
         <Ionicons name="star" size={13} color={colors.warning} />
         {loading ? (
-          <ActivityIndicator size="small" color={colors.primary} />
+          <SkeletonBlock width={28} height={18} radius={6} />
         ) : (
           <Text style={styles.score}>{shownAverage.toFixed(1)}</Text>
         )}

@@ -261,7 +261,13 @@ jobs:
           grep -qF "Skipped" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the skipped request badge"; exit 1; }
           grep -qF "Ride cancelled" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the cancelled ride state"; exit 1; }
           grep -qF "new-ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the bundled new-ride sound asset"; exit 1; }
-          grep -qF "car-start" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the bundled car-start sound asset"; exit 1; }
+          grep -qF "engine-start" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the bundled engine-start sound asset"; exit 1; }
+          grep -qF "door-open" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the bundled door-open sound asset"; exit 1; }
+          grep -qF "SOS Contacts" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the collapsed SOS contacts pill"; exit 1; }
+          grep -qF "Invite friends" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Invite friends entry"; exit 1; }
+          grep -qF "Profile Settings" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Profile Settings modal"; exit 1; }
+          grep -qF "Favourite Drivers" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Favourite Drivers menu"; exit 1; }
+          grep -qF "Collapse inline map" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the collapsible inline map control"; exit 1; }
           grep -qF "No drivers online nearby right now." "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the exact nearby drivers empty state"; exit 1; }
           grep -qF "Show me to nearby drivers (area only)" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the opt-in customer demand toggle"; exit 1; }
           grep -qF "customer_presence" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer_presence demand table query"; exit 1; }

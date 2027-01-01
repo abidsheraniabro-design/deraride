@@ -11,8 +11,11 @@ export const supabaseConfigError = !url || !key
   ? 'This build has no EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY. Add both as GitHub Actions secrets and rebuild the APK.'
   : null;
 
+export const supabaseUrl = url || 'https://missing-env.supabase.co';
+export const supabaseAnonKey = key || 'missing-env-anon-key';
+
 export const supabase = createClient(
-  url || 'https://missing-env.supabase.co',
-  key || 'missing-env-anon-key',
+  supabaseUrl,
+  supabaseAnonKey,
   { auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false } },
 );

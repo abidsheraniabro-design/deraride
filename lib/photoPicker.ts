@@ -8,6 +8,7 @@ export type PickedPhoto = {
   width: number;
   height: number;
   base64?: string;
+  fileName?: string;
 };
 
 /** Show the two required photo options for car/profile photos. */
@@ -54,5 +55,6 @@ export async function pickPhoto(source: PhotoSource): Promise<PickedPhoto | null
     width: asset.width ?? 0,
     height: asset.height ?? 0,
     base64: asset.base64 ?? undefined,
+    fileName: asset.fileName ?? undefined,
   };
 }

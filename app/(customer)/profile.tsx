@@ -19,31 +19,32 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
 import { EmergencyContactSetting } from '@/components/EmergencyContactSetting';
+import { FloatingCarMenu } from '@/components/FloatingCarMenu';
+import { InviteFriendsModal } from '@/components/InviteFriendsModal';
 import { NotificationSetting } from '@/components/NotificationSetting';
+import { PhotoUploadStatus } from '@/components/PhotoUploadStatus';
+import { ProfileSettingsModal } from '@/components/ProfileSettingsModal';
 import { RealtimeDebugSettings } from '@/components/RealtimeDebugSettings';
+import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton';
 import { ThemePicker } from '@/components/ThemePicker';
 import { UpdateSection } from '@/components/UpdateSection';
+import { useAvatarUpload } from '@/hooks/useAvatarUpload';
 import { signOut } from '@/lib/auth';
 import { isValidPakistaniMobile, normalizePhoneInput } from '@/lib/contact';
-import { compressImageFile, readCompressedBase64, uploadBase64Image } from '@/lib/images';
+import { storePendingFavouriteDrop } from '@/lib/favourites';
 import { describeError, withRetry } from '@/lib/network';
-import { choosePhotoSource, pickPhoto } from '@/lib/photoPicker';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
 
-type FailureStage =
-  | 'Picking photo failed'
-  | 'Compressing photo failed'
-  | 'Reading base64 failed'
-  | 'Photo upload failed'
-  | 'Profile save failed';
+const AVATAR_CARD_SKELETON_HEIGHT = 196;
 
 export default function Profile() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { setup } = useLocalSearchParams<{ setup?: string }>();
   const profile = useAuthStore(s => s.profile);
+  const profileStatus = useAuthStore(s => s.profileStatus);
   const insets = useSafeAreaInsets();
   const tabSpace = useTabBarSpace();
   const scrollRef = useRef<ScrollView>(null);
@@ -51,13 +52,15 @@ export default function Profile() {
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSetup = setup === '1' || setup === 'true';
   const [phone, setPhone] = useState(profile?.phone || '');
-  const [avatar, setAvatar] = useState(profile?.avatar_url || '');
   const [phoneTouched, setPhoneTouched] = useState(false);
-  const [photoNote, setPhotoNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
 
+  const upload = useAvatarUpload(profile?.id, profile?.avatar_url || '');
+  const avatar = upload.previewUri || upload.avatarUrl;
   const phoneValid = isValidPakistaniMobile(phone);
 
   useEffect(
@@ -79,12 +82,11 @@ export default function Profile() {
 
   useEffect(() => {
     setPhone(profile?.phone || '');
-    setAvatar(profile?.avatar_url || '');
     // Only re-sync when the profile row changes, never while the user is typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.id]);
 
-  function reportFailure(label: FailureStage, error: unknown) {
+  function reportFailure(label: string, error: unknown) {
     const detail = describeError(error);
     devLog(`[customer-profile] ${label} full error:`, error);
     setErrorMessage(`${label}: ${detail}`);
@@ -92,77 +94,7 @@ export default function Profile() {
     Alert.alert(label, detail);
   }
 
-  function choosePhoto() {
-    if (!profile || busy) return;
-    setErrorMessage('');
-    choosePhotoSource(source => {
-      void (async () => {
-        let photo;
-        try {
-          photo = await pickPhoto(source);
-          if (!photo) return;
-          devLog('[customer-profile] Photo picked', {
-            source,
-            width: photo.width,
-            height: photo.height,
-            hasBase64: Boolean(photo.base64),
-          });
-        } catch (error) {
-          reportFailure('Picking photo failed', error);
-          return;
-        }
-
-        setBusy(true);
-        try {
-          let compressed;
-          try {
-            setStage('Compressing photo…');
-            compressed = await compressImageFile(photo.uri, photo.width, photo.height);
-            devLog('[customer-profile] Compression ok', {
-              width: compressed.width,
-              height: compressed.height,
-              bytes: compressed.size,
-            });
-          } catch (error) {
-            reportFailure('Compressing photo failed', error);
-            return;
-          }
-
-          let base64 = '';
-          try {
-            setStage('Reading photo data…');
-            base64 = await readCompressedBase64(compressed.uri);
-            devLog('[customer-profile] Base64 read ok', { length: base64.length });
-          } catch (error) {
-            reportFailure('Reading base64 failed', error);
-            return;
-          }
-
-          let url = '';
-          try {
-            setStage('Uploading photo…');
-            url = await uploadBase64Image('avatars', `${profile.id}/avatar.jpg`, base64);
-            devLog('[customer-profile] Photo upload ok', { url });
-          } catch (error) {
-            reportFailure('Photo upload failed', error);
-            return;
-          }
-
-          setAvatar(url);
-          setPhotoNote(
-            compressed.size
-              ? `Photo uploaded (~${Math.max(1, Math.round(compressed.size / 1024))} KB).`
-              : 'Photo uploaded.',
-          );
-          setStage('');
-        } finally {
-          setBusy(false);
-        }
-      })();
-    });
-  }
-
-  async function save() {
+  async function saveSetup() {
     if (!profile || busy) return;
     setPhoneTouched(true);
     if (!phoneValid) {
@@ -172,7 +104,11 @@ export default function Profile() {
       );
       return;
     }
-    if (!avatar) {
+    if (upload.status === 'uploading') {
+      Alert.alert('Photo uploading', 'Wait for the photo upload to finish.');
+      return;
+    }
+    if (!upload.avatarUrl) {
       Alert.alert(
         'Profile photo required',
         'Add a profile photo (camera or gallery) so your driver can recognise you.',
@@ -187,27 +123,27 @@ export default function Profile() {
       await withRetry('Profile save', async () => {
         const { error } = await supabase
           .from('profiles')
-          .update({ phone: cleanPhone, avatar_url: avatar || null })
+          .update({ phone: cleanPhone, avatar_url: upload.avatarUrl || null })
           .eq('id', profile.id);
         if (error) throw error;
         return true;
       });
-      devLog('[customer-profile] Profile save ok', { phone: cleanPhone, hasAvatar: Boolean(avatar) });
+      devLog('[customer-profile] Profile save ok', {
+        phone: cleanPhone,
+        hasAvatar: Boolean(upload.avatarUrl),
+      });
       setPhone(cleanPhone);
       await useAuthStore.getState().refresh();
       setStage('');
-      if (isSetup) {
-        setPhotoNote('');
-        router.replace('/(customer)/home');
-      } else {
-        Alert.alert('Saved', 'Your profile was updated.');
-      }
+      router.replace('/(customer)/home');
     } catch (error) {
       reportFailure('Profile save failed', error);
     } finally {
       setBusy(false);
     }
   }
+
+  const profileLoading = !profile && (profileStatus === 'loading' || profileStatus === 'idle');
 
   return (
     <KeyboardAvoidingView
@@ -220,7 +156,7 @@ export default function Profile() {
         style={styles.screen}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 18, paddingBottom: (isSetup ? insets.bottom + 30 : tabSpace + 26) },
+          { paddingTop: insets.top + 18, paddingBottom: isSetup ? insets.bottom + 30 : tabSpace + 26 },
         ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
@@ -283,102 +219,203 @@ export default function Profile() {
               </View>
               <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </Pressable>
+            <View style={styles.quickDivider} />
+            <Pressable
+              onPress={() => setInviteOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Invite friends to Dera Ride"
+              style={styles.quickLink}
+            >
+              <View style={[styles.quickIcon, { backgroundColor: colors.accentSoft }]}>
+                <Ionicons name="share-social-outline" size={20} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.quickTitle}>Invite friends</Text>
+                <Text style={styles.quickHint}>Share the latest APK download link</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+            </Pressable>
           </View>
         ) : null}
 
-        <View style={styles.profileCard}>
-          <View style={styles.profileTopRow}>
-            {avatar ? (
-              <Image source={{ uri: avatar }} style={styles.avatar} />
-            ) : (
-              <View style={[styles.avatar, styles.avatarEmpty]}>
-                <Ionicons name="person-outline" size={30} color={colors.textMuted} />
-                <Text style={styles.avatarEmptyText}>No photo</Text>
+        {profileLoading && !isSetup ? (
+          <SkeletonCard height={AVATAR_CARD_SKELETON_HEIGHT} style={styles.skeletonCard}>
+            <View style={styles.skeletonTop}>
+              <SkeletonBlock width={78} height={78} radius={39} />
+              <View style={styles.skeletonLines}>
+                <SkeletonBlock width="72%" height={18} />
+                <SkeletonBlock width="52%" height={12} />
+                <SkeletonBlock width="44%" height={20} radius={9} />
+              </View>
+            </View>
+            <SkeletonBlock height={42} radius={13} />
+            <SkeletonBlock height={40} radius={13} />
+          </SkeletonCard>
+        ) : isSetup ? (
+          <View style={styles.profileCard}>
+            <View style={styles.profileTopRow}>
+              {avatar ? (
+                <Image source={{ uri: avatar }} style={styles.avatar} />
+              ) : (
+                <View style={[styles.avatar, styles.avatarEmpty]}>
+                  <Ionicons name="person-outline" size={30} color={colors.textMuted} />
+                  <Text style={styles.avatarEmptyText}>No photo</Text>
+                </View>
+              )}
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={styles.name}>
+                  {profile?.full_name?.trim() || 'Dera Ride customer'}
+                </Text>
+                <Text numberOfLines={1} style={styles.phoneLabel}>
+                  {profile?.phone?.trim() || 'No phone added yet'}
+                </Text>
+                <View style={styles.roleBadge}>
+                  <Ionicons name="shield-checkmark-outline" size={12} color={colors.primary} />
+                  <Text style={styles.roleBadgeText}>Customer account</Text>
+                </View>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={upload.choosePhoto}
+              disabled={upload.status === 'uploading' || busy}
+              accessibilityRole="button"
+              accessibilityLabel={avatar ? 'Change profile photo' : 'Add profile photo'}
+              style={[styles.photoBtn, (upload.status === 'uploading' || busy) && styles.disabled]}
+            >
+              <Ionicons name="camera-outline" size={17} color={colors.primary} />
+              <Text style={styles.photoBtnText}>
+                {avatar ? 'Change Profile Photo (Camera / Gallery)' : 'Add Profile Photo (Camera / Gallery) *'}
+              </Text>
+            </Pressable>
+            <PhotoUploadStatus
+              status={upload.status}
+              progress={upload.progress}
+              uploadedName={upload.uploadedName}
+              errorMessage={upload.errorMessage}
+              stage={upload.stage}
+              onRetry={upload.retry}
+            />
+
+            {Boolean(errorMessage) && (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorTitle}>Photo / profile update failed</Text>
+                <Text selectable style={styles.errorText}>
+                  {errorMessage}
+                </Text>
               </View>
             )}
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={styles.name}>
-                {profile?.full_name?.trim() || 'Dera Ride customer'}
+
+            <Text style={styles.label}>Phone number *</Text>
+            <TextInput
+              ref={phoneRef}
+              value={phone}
+              onChangeText={value => {
+                setPhone(value);
+                if (!phoneTouched && value.length > 0) setPhoneTouched(true);
+              }}
+              onFocus={scrollPhoneAboveKeyboard}
+              onBlur={() => setPhoneTouched(true)}
+              placeholder="03XXXXXXXXX or +92XXXXXXXXXX"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="phone-pad"
+              autoComplete="tel"
+              style={[styles.input, phoneTouched && !phoneValid && styles.inputInvalid]}
+            />
+            <Text style={[styles.helper, phoneTouched && !phoneValid && { color: colors.danger }]}>
+              {phoneTouched && !phoneValid
+                ? 'Enter a valid Pakistani mobile number (03XXXXXXXXX or +92XXXXXXXXXX).'
+                : 'Pakistani mobile format: 03XXXXXXXXX or +92XXXXXXXXXX.'}
+            </Text>
+
+            <Pressable
+              onPress={() => void saveSetup()}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel="Save and continue"
+              style={[styles.saveBtn, busy && styles.disabled]}
+            >
+              <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
+              <Text style={styles.saveBtnText}>
+                {busy && stage === 'Saving profile…' ? 'Saving profile…' : 'Save & continue'}
               </Text>
-              <Text numberOfLines={1} style={styles.phoneLabel}>
-                {profile?.phone?.trim() || 'No phone added yet'}
-              </Text>
-              <View style={styles.roleBadge}>
-                <Ionicons name="shield-checkmark-outline" size={12} color={colors.primary} />
-                <Text style={styles.roleBadgeText}>Customer account</Text>
+            </Pressable>
+          </View>
+        ) : profile ? (
+          <View style={styles.profileCard}>
+            <View style={styles.profileTopRow}>
+              {avatar ? (
+                <Image source={{ uri: avatar }} style={styles.avatar} />
+              ) : (
+                <View style={[styles.avatar, styles.avatarEmpty]}>
+                  <Ionicons name="person-outline" size={30} color={colors.textMuted} />
+                  <Text style={styles.avatarEmptyText}>No photo</Text>
+                </View>
+              )}
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={styles.name}>
+                  {profile.full_name?.trim() || 'Dera Ride customer'}
+                </Text>
+                <Text numberOfLines={1} style={styles.phoneLabel}>
+                  {profile.phone?.trim() || 'No phone added yet'}
+                </Text>
+                <View style={styles.roleBadge}>
+                  <Ionicons name="shield-checkmark-outline" size={12} color={colors.primary} />
+                  <Text style={styles.roleBadgeText}>Customer account</Text>
+                </View>
               </View>
             </View>
-          </View>
 
-          <Pressable
-            onPress={choosePhoto}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel={avatar ? 'Change profile photo' : 'Add profile photo'}
-            style={[styles.photoBtn, busy && styles.disabled]}
-          >
-            <Ionicons name="camera-outline" size={17} color={colors.primary} />
-            <Text style={styles.photoBtnText}>
-              {busy && stage && stage !== 'Saving profile…'
-                ? stage
-                : avatar
-                  ? 'Change Profile Photo (Camera / Gallery)'
-                  : 'Add Profile Photo (Camera / Gallery) *'}
-            </Text>
-          </Pressable>
-          {Boolean(photoNote) && <Text style={styles.photoNote}>{photoNote}</Text>}
-
-          {Boolean(errorMessage) && (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorTitle}>Photo / profile update failed</Text>
-              <Text selectable style={styles.errorText}>
-                {errorMessage}
+            <Pressable
+              onPress={upload.choosePhoto}
+              disabled={upload.status === 'uploading'}
+              accessibilityRole="button"
+              accessibilityLabel={avatar ? 'Change profile photo' : 'Add profile photo'}
+              style={[styles.photoBtn, upload.status === 'uploading' && styles.disabled]}
+            >
+              <Ionicons name="camera-outline" size={17} color={colors.primary} />
+              <Text style={styles.photoBtnText}>
+                {avatar ? 'Change Profile Photo (Camera / Gallery)' : 'Add Profile Photo (Camera / Gallery)'}
               </Text>
-            </View>
-          )}
+            </Pressable>
+            <PhotoUploadStatus
+              status={upload.status}
+              progress={upload.progress}
+              uploadedName={upload.uploadedName}
+              errorMessage={upload.errorMessage}
+              stage={upload.stage}
+              onRetry={upload.retry}
+            />
 
-          <Text style={styles.label}>Phone number *</Text>
-          <TextInput
-            ref={phoneRef}
-            value={phone}
-            onChangeText={value => {
-              setPhone(value);
-              if (!phoneTouched && value.length > 0) setPhoneTouched(true);
-            }}
-            onFocus={scrollPhoneAboveKeyboard}
-            onBlur={() => setPhoneTouched(true)}
-            placeholder="03XXXXXXXXX or +92XXXXXXXXXX"
-            placeholderTextColor={colors.textMuted}
-            keyboardType="phone-pad"
-            autoComplete="tel"
-            style={[
-              styles.input,
-              phoneTouched && !phoneValid && styles.inputInvalid,
-            ]}
-          />
-          <Text style={[styles.helper, phoneTouched && !phoneValid && { color: colors.danger }]}>
-            {phoneTouched && !phoneValid
-              ? 'Enter a valid Pakistani mobile number (03XXXXXXXXX or +92XXXXXXXXXX).'
-              : 'Pakistani mobile format: 03XXXXXXXXX or +92XXXXXXXXXX.'}
-          </Text>
-
-          <Pressable
-            onPress={() => void save()}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel={isSetup ? 'Save and continue' : 'Save profile'}
-            style={[styles.saveBtn, busy && styles.disabled]}
-          >
-            <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
-            <Text style={styles.saveBtnText}>
-              {busy && stage === 'Saving profile…'
-                ? 'Saving profile…'
-                : isSetup
-                  ? 'Save & continue'
-                  : 'Save profile'}
-            </Text>
-          </Pressable>
-        </View>
+            <Pressable
+              onPress={() => setSettingsOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open profile settings to change phone number"
+              style={styles.quickLink}
+            >
+              <View style={[styles.quickIcon, { backgroundColor: colors.primarySoft }]}>
+                <Ionicons name="settings-outline" size={19} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.quickTitle}>Profile Settings</Text>
+                <Text style={styles.quickHint}>Edit phone number in a dedicated screen</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.profileCard}>
+            <Text style={styles.phoneLabel}>Profile unavailable. Check your connection and try again.</Text>
+            <Pressable
+              onPress={() => void useAuthStore.getState().refresh()}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading profile"
+              style={styles.saveBtn}
+            >
+              <Text style={styles.saveBtnText}>Retry</Text>
+            </Pressable>
+          </View>
+        )}
 
         {!isSetup ? (
           <>
@@ -405,6 +442,23 @@ export default function Profile() {
       </ScrollView>
 
       {!isSetup ? <BottomTabBar role="customer" active="profile" /> : null}
+      {!isSetup ? (
+        <FloatingCarMenu
+          role="customer"
+          userId={profile?.id}
+          onPickDrop={place => {
+            // Persist for Home to apply when the booking form mounts/focuses.
+            if (profile?.id) void storePendingFavouriteDrop(profile.id, place);
+          }}
+        />
+      ) : null}
+
+      <ProfileSettingsModal
+        visible={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        roleLabel="Customer"
+      />
+      <InviteFriendsModal visible={inviteOpen} onClose={() => setInviteOpen(false)} />
     </KeyboardAvoidingView>
   );
 }
@@ -513,6 +567,19 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       shadowOffset: { width: 0, height: 5 },
       elevation: 3,
     },
+    skeletonCard: {
+      justifyContent: 'center',
+      gap: 12,
+    },
+    skeletonTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 13,
+    },
+    skeletonLines: {
+      flex: 1,
+      gap: 8,
+    },
     profileTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -575,11 +642,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       textAlign: 'center',
       fontWeight: '800',
       fontSize: 13,
-    },
-    photoNote: {
-      color: c.success,
-      fontSize: 12,
-      fontWeight: '700',
     },
     errorBox: {
       padding: 12,

@@ -2,6 +2,8 @@ import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Alert,
   Keyboard,
   KeyboardAvoidingView,
@@ -18,11 +20,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
+import { FloatingCarMenu } from '@/components/FloatingCarMenu';
 import { MapView } from '@/components/MapView';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideContactCard } from '@/components/RideContactCard';
 import { RideSafetyActions } from '@/components/RideSafetyActions';
 import { RideStartOtpModal } from '@/components/RideStartOtpModal';
+import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton';
 import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
 import { useFocusedState } from '@/hooks/useFocusedState';
 import { useTheme } from '@/lib/theme';
@@ -82,6 +86,9 @@ export default function DriverRide() {
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
   const [driverSummary, setDriverSummary] = useState<RideDriverSummary>(EMPTY_DRIVER_SUMMARY);
+  const [mapExpanded, setMapExpanded] = useState(false);
+  const [mapResizeTick, setMapResizeTick] = useState(0);
+  const mapHeightAnim = useRef(new Animated.Value(0)).current;
   const routeKey = useRef('');
   const mountedRef = useRef(true);
   const { setStatus: setRealtimeStatus, markEvent } = useRealtimeDebugActions('ride');
@@ -489,9 +496,28 @@ export default function DriverRide() {
 
   if (!ride) {
     return (
-      <View style={[styles.screen, styles.center]}>
-        <ActivityIndicator color={colors.primary} />
-        <Text style={styles.muted}>Loading ride…</Text>
+      <View style={styles.screen}>
+        <View style={styles.rideSkeleton} accessibilityLabel="Loading ride">
+          <View style={styles.rideSkeletonHeader}>
+            <SkeletonBlock width={34} height={34} radius={17} />
+            <View style={{ flex: 1, gap: 6 }}>
+              <SkeletonBlock width="42%" height={16} />
+              <SkeletonBlock width="28%" height={11} />
+            </View>
+          </View>
+          <SkeletonBlock height={220} radius={0} />
+          <SkeletonCard height={132} style={styles.rideSkeletonCard}>
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+              <SkeletonBlock width={46} height={46} radius={23} />
+              <View style={{ flex: 1, gap: 7 }}>
+                <SkeletonBlock width="55%" height={14} />
+                <SkeletonBlock width="40%" height={11} />
+              </View>
+            </View>
+            <SkeletonBlock width="80%" height={12} />
+            <SkeletonBlock width="64%" height={12} />
+          </SkeletonCard>
+        </View>
       </View>
     );
   }
@@ -563,6 +589,19 @@ export default function DriverRide() {
     drop ? `${drop.latitude.toFixed(4)},${drop.longitude.toFixed(4)}` : '',
   ].join(':');
 
+  function toggleMapSize() {
+    const next = !mapExpanded;
+    setMapExpanded(next);
+    Animated.timing(mapHeightAnim, {
+      toValue: next ? 1 : 0,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+    setMapResizeTick(tick => tick + 1);
+    setTimeout(() => setMapResizeTick(tick => tick + 1), 310);
+  }
+
   return (
     <View style={styles.screen}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
@@ -585,7 +624,17 @@ export default function DriverRide() {
 
       <RealtimeDebugLine label="ride" />
 
-      <View style={styles.mapBox}>
+      <Animated.View
+        style={[
+          styles.mapBox,
+          {
+            height: mapHeightAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [240, 350],
+            }),
+          },
+        ]}
+      >
         {mapCenter ? (
           <MapView
             center={mapCenter}
@@ -599,10 +648,18 @@ export default function DriverRide() {
             recenter={false}
             mapDark={isDark}
             mapBackground={colors.mapBackground}
-            invalidateKey={otpOpen}
+            invalidateKey={`${otpOpen}-${mapExpanded ? 'big' : 'small'}-${mapResizeTick}`}
           />
         ) : null}
-      </View>
+        <Pressable
+          onPress={toggleMapSize}
+          accessibilityRole="button"
+          accessibilityLabel={mapExpanded ? 'Collapse ride map' : 'Expand ride map'}
+          style={styles.mapToggleBtn}
+        >
+          <Ionicons name={mapExpanded ? 'contract-outline' : 'expand-outline'} size={16} color="#ffffff" />
+        </Pressable>
+      </Animated.View>
 
       <RideContactCard rideId={id} />
 
@@ -782,6 +839,7 @@ export default function DriverRide() {
         ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
+      <FloatingCarMenu role="driver" userId={user?.id} />
       <RideStartOtpModal
         visible={otpOpen}
         rideId={id}
@@ -802,6 +860,23 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
+    },
+    rideSkeleton: {
+      flex: 1,
+      gap: 12,
+    },
+    rideSkeletonHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 16,
+      paddingTop: 48,
+    },
+    rideSkeletonCard: {
+      marginHorizontal: 16,
+      height: 132,
+      gap: 9,
+      justifyContent: 'center',
     },
     header: {
       flexDirection: 'row',
@@ -832,6 +907,19 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
     mapBox: {
       height: 240,
       backgroundColor: c.mapBackground,
+    },
+    mapToggleBtn: {
+      position: 'absolute',
+      top: 10,
+      right: 10,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(15, 23, 42, 0.72)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.28)',
     },
     content: {
       padding: 16,
