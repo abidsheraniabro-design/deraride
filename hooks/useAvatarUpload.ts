@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { compressImageFile, readCompressedBase64, uploadBase64ImageWithProgress } from '@/lib/images';
-import { describeError } from '@/lib/network';
-import { choosePhotoSource, pickPhoto, type PhotoSource } from '@/lib/photoPicker';
+import { describeError, withRetry } from '@/lib/network';
+import { supabase } from '@/lib/supabase';
+import { choosePhotoSource, pickPhoto, type PhotoSource, type PickedPhoto } from '@/lib/photoPicker';
 import { defaultPhotoFileName } from '@/lib/uploadProgress';
 import { useAuthStore } from '@/store/authStore';
 
@@ -13,7 +14,8 @@ const SUCCESS_VISIBLE_MS = 2600;
 /**
  * Profile photo upload state: real percentage progress via XHR upload events,
  * "Done ✓" + "✓ Uploaded: <filename>" success pill that auto-hides, and a
- * persistent "Upload failed — Retry" error state.
+ * persistent "Upload failed — Retry" error state. Retry re-uploads the same
+ * picked photo when the failure happened during compression/upload.
  */
 export function useAvatarUpload(profileId: string | undefined, initialAvatar: string) {
   const [avatarUrl, setAvatarUrl] = useState(initialAvatar);
@@ -24,6 +26,7 @@ export function useAvatarUpload(profileId: string | undefined, initialAvatar: st
   const [errorMessage, setErrorMessage] = useState('');
   const [stage, setStage] = useState('');
   const lastSource = useRef<PhotoSource | null>(null);
+  const lastPhoto = useRef<PickedPhoto | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const runId = useRef(0);
 
@@ -46,35 +49,15 @@ export function useAvatarUpload(profileId: string | undefined, initialAvatar: st
     }
   }, []);
 
-  const runUpload = useCallback(
-    async (source: PhotoSource) => {
+  const uploadPicked = useCallback(
+    async (photo: PickedPhoto) => {
       if (!profileId) return;
       const mine = ++runId.current;
       clearHideTimer();
       setStatus('uploading');
       setProgress(0);
       setErrorMessage('');
-      setUploadedName('');
-      setPreviewUri('');
-
-      let photo;
-      try {
-        setStage('Choosing photo…');
-        photo = await pickPhoto(source);
-        if (!photo) {
-          setStatus('idle');
-          setStage('');
-          return;
-        }
-        setPreviewUri(photo.uri);
-      } catch (error) {
-        if (mine !== runId.current) return;
-        setStatus('error');
-        setErrorMessage(`Upload failed — Retry\n${describeError(error)}`);
-        setStage('');
-        return;
-      }
-
+      setPreviewUri(photo.uri);
       const fileName = defaultPhotoFileName(photo.fileName);
       setUploadedName(fileName);
 
@@ -102,12 +85,24 @@ export function useAvatarUpload(profileId: string | undefined, initialAvatar: st
         );
         if (mine !== runId.current) return;
 
+        setStage('Saving profile photo…');
+        await withRetry('Profile photo save', async () => {
+          const { error } = await supabase
+            .from('profiles')
+            .update({ avatar_url: url })
+            .eq('id', profileId);
+          if (error) throw error;
+          return true;
+        });
+        if (mine !== runId.current) return;
+
         setProgress(100);
         setAvatarUrl(url);
         setPreviewUri('');
         setStatus('success');
         setStage('');
         setUploadedName(fileName);
+        lastPhoto.current = null;
         await useAuthStore.getState().refresh();
         hideTimer.current = setTimeout(() => {
           if (mine === runId.current) setStatus('idle');
@@ -124,20 +119,58 @@ export function useAvatarUpload(profileId: string | undefined, initialAvatar: st
     [clearHideTimer, profileId],
   );
 
+  const pickAndUpload = useCallback(
+    async (source: PhotoSource) => {
+      if (!profileId) return;
+      const mine = ++runId.current;
+      clearHideTimer();
+      setStatus('uploading');
+      setProgress(0);
+      setErrorMessage('');
+      setUploadedName('');
+      setStage('Choosing photo…');
+      setPreviewUri('');
+      lastPhoto.current = null;
+
+      try {
+        const photo = await pickPhoto(source);
+        if (mine !== runId.current) return;
+        if (!photo) {
+          setStatus('idle');
+          setStage('');
+          return;
+        }
+        setPreviewUri(photo.uri);
+        lastPhoto.current = photo;
+        await uploadPicked(photo);
+      } catch (error) {
+        if (mine !== runId.current) return;
+        setStatus('error');
+        setStage('');
+        setErrorMessage(describeError(error));
+      }
+    },
+    [clearHideTimer, profileId, uploadPicked],
+  );
+
   const choosePhoto = useCallback(() => {
     if (!profileId || status === 'uploading') return;
     choosePhotoSource(source => {
       lastSource.current = source;
-      void runUpload(source);
+      void pickAndUpload(source);
     });
-  }, [profileId, runUpload, status]);
+  }, [pickAndUpload, profileId, status]);
 
   const retry = useCallback(() => {
-    if (status === 'uploading') return;
-    const source = lastSource.current ?? 'library';
-    lastSource.current = source;
-    void runUpload(source);
-  }, [runUpload, status]);
+    if (!profileId || status === 'uploading') return;
+    const pending = lastPhoto.current;
+    if (pending) {
+      void uploadPicked(pending);
+      return;
+    }
+    lastSource.current = lastSource.current ?? 'library';
+    void pickAndUpload(lastSource.current);
+  }, [pickAndUpload, profileId, status, uploadPicked]);
 
   const resetSuccess = useCallback(() => {
     clearHideTimer();

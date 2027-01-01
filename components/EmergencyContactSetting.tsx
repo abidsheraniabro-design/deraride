@@ -29,18 +29,13 @@ function contactLabel(index: number): string {
   return index === 0 ? 'Contact 1' : 'Contact 2';
 }
 
-function savedFromRows(rows: EmergencyContact[]): EmergencyContact[] {
-  return rows
-    .map(row => ({ name: row.name.trim(), phone: row.phone.trim() }))
-    .filter(row => row.name.length > 0 && row.phone.length > 0);
-}
-
 /** Profile setting: up to two emergency contacts used by the ride SOS sheet. */
 export function EmergencyContactSetting() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const userId = useAuthStore(s => s.session?.user?.id);
   const [rows, setRows] = useState<EmergencyContact[]>(EMPTY_ROWS);
+  const [savedContacts, setSavedContacts] = useState<EmergencyContact[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -58,6 +53,7 @@ export function EmergencyContactSetting() {
     void loadEmergencyContacts(userId).then(contacts => {
       if (!active) return;
       setRows(padRows(contacts));
+      setSavedContacts(contacts);
       setCollapsed(contacts.length > 0);
       setLoading(false);
     });
@@ -94,6 +90,7 @@ export function EmergencyContactSetting() {
     try {
       const saved = await saveEmergencyContacts(userId, rows);
       setRows(padRows(saved));
+      setSavedContacts(saved);
       setCollapsed(saved.length > 0);
       setNote(
         saved.length
@@ -107,7 +104,6 @@ export function EmergencyContactSetting() {
     }
   }
 
-  const savedContacts = savedFromRows(rows);
   const savedNames = savedContacts.map(contact => contact.name).join(', ');
 
   return (

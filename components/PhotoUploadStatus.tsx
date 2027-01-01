@@ -97,11 +97,11 @@ export function PhotoUploadStatus({
       fontWeight: '800',
       flexShrink: 1,
     },
-    retryText: {
+    errorDetail: {
       color: colors.danger,
-      fontSize: 11.5,
-      fontWeight: '900',
-      textDecorationLine: 'underline',
+      fontSize: 10.5,
+      lineHeight: 14,
+      flexShrink: 1,
     },
   });
 
@@ -143,14 +143,21 @@ export function PhotoUploadStatus({
       <Pressable
         onPress={onRetry}
         accessibilityRole="button"
-        accessibilityLabel="Upload failed, retry"
+        accessibilityLabel="Upload failed — Retry"
         style={styles.errorBox}
       >
         <Ionicons name="alert-circle-outline" size={17} color={colors.danger} />
-        <Text style={styles.errorText} numberOfLines={2}>
-          Upload failed{errorMessage ? ` — ${errorMessage}` : ''}
-        </Text>
-        <Text style={styles.retryText}>Retry</Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.errorText} numberOfLines={1}>
+            Upload failed — Retry
+          </Text>
+          {errorMessage ? (
+            <Text style={styles.errorDetail} numberOfLines={2}>
+              {errorMessage}
+            </Text>
+          ) : null}
+        </View>
+        <Ionicons name="refresh" size={16} color={colors.danger} />
       </Pressable>
     );
   }
