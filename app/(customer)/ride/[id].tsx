@@ -2,6 +2,8 @@ import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Alert,
   BackHandler,
   Pressable,
@@ -14,15 +16,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
+import { FloatingCarMenu } from '@/components/FloatingCarMenu';
 import { MapView } from '@/components/MapView';
 import { RatingModal } from '@/components/RatingModal';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
+import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton';
 import { RideContactCard } from '@/components/RideContactCard';
 import { RideSafetyActions } from '@/components/RideSafetyActions';
 import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
 import { useFocusedState } from '@/hooks/useFocusedState';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
+import { storePendingFavouriteDrop } from '@/lib/favourites';
 import { haversineKm, type Coordinates } from '@/lib/location';
 import { useRideLiveLocation } from '@/lib/rideLive';
 import { fetchRideStartOtp } from '@/lib/rideOtp';
@@ -80,6 +85,9 @@ export default function CustomerRide() {
   const [loadError, setLoadError] = useState('');
   const [searchTimedOut, setSearchTimedOut] = useState(false);
   const [searchAttempt, setSearchAttempt] = useState(0);
+  const [mapExpanded, setMapExpanded] = useState(false);
+  const [mapResizeTick, setMapResizeTick] = useState(0);
+  const mapHeightAnim = useRef(new Animated.Value(0)).current;
   const lastStatus = useRef<string | null>(null);
   const routeKey = useRef('');
   const mountedRef = useRef(true);
@@ -462,10 +470,27 @@ export default function CustomerRide() {
             </View>
           </>
         ) : (
-          <>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={styles.muted}>Loading ride…</Text>
-          </>
+          <View style={styles.rideSkeleton} accessibilityLabel="Loading ride">
+            <View style={styles.rideSkeletonHeader}>
+              <SkeletonBlock width={34} height={34} radius={17} />
+              <View style={{ flex: 1, gap: 6 }}>
+                <SkeletonBlock width="42%" height={16} />
+                <SkeletonBlock width="28%" height={11} />
+              </View>
+            </View>
+            <SkeletonBlock height={220} radius={0} />
+            <SkeletonCard height={132} style={styles.rideSkeletonCard}>
+              <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+                <SkeletonBlock width={46} height={46} radius={23} />
+                <View style={{ flex: 1, gap: 7 }}>
+                  <SkeletonBlock width="55%" height={14} />
+                  <SkeletonBlock width="40%" height={11} />
+                </View>
+              </View>
+              <SkeletonBlock width="80%" height={12} />
+              <SkeletonBlock width="64%" height={12} />
+            </SkeletonCard>
+          </View>
         )}
       </View>
     );
@@ -540,6 +565,19 @@ export default function CustomerRide() {
     drop ? `${drop.latitude.toFixed(4)},${drop.longitude.toFixed(4)}` : '',
   ].join(':');
 
+  function toggleMapSize() {
+    const next = !mapExpanded;
+    setMapExpanded(next);
+    Animated.timing(mapHeightAnim, {
+      toValue: next ? 1 : 0,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+    setMapResizeTick(tick => tick + 1);
+    setTimeout(() => setMapResizeTick(tick => tick + 1), 310);
+  }
+
   return (
     <View style={styles.screen}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
@@ -562,7 +600,17 @@ export default function CustomerRide() {
 
       <RealtimeDebugLine label="ride" />
 
-      <View style={styles.mapBox}>
+      <Animated.View
+        style={[
+          styles.mapBox,
+          {
+            height: mapHeightAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [240, 360],
+            }),
+          },
+        ]}
+      >
         {mapCenter ? (
           <MapView
             center={mapCenter}
@@ -575,15 +623,24 @@ export default function CustomerRide() {
             recenter={false}
             mapDark={isDark}
             mapBackground={colors.mapBackground}
+            invalidateKey={`${mapExpanded ? 'big' : 'small'}-${mapResizeTick}`}
           />
         ) : null}
+        <Pressable
+          onPress={toggleMapSize}
+          accessibilityRole="button"
+          accessibilityLabel={mapExpanded ? 'Collapse ride map' : 'Expand ride map'}
+          style={styles.mapToggleBtn}
+        >
+          <Ionicons name={mapExpanded ? 'contract-outline' : 'expand-outline'} size={16} color="#ffffff" />
+        </Pressable>
         {ride.status === 'pending' && (
           <View style={styles.pendingPill}>
             <ActivityIndicator size="small" color={colors.primary} />
             <Text style={styles.pendingText}>Looking for a driver…</Text>
           </View>
         )}
-      </View>
+      </Animated.View>
 
       <RideContactCard rideId={id} />
 
@@ -778,6 +835,23 @@ export default function CustomerRide() {
         </View>
       )}
 
+      <FloatingCarMenu
+        role="customer"
+        userId={user?.id}
+        currentDrop={
+          drop
+            ? { address: ride.drop_address || '', city: ride.drop_city || '', coords: { latitude: drop.latitude, longitude: drop.longitude } }
+            : { address: ride.drop_address || '', city: ride.drop_city || '', coords: null }
+        }
+        onPickDrop={place => {
+          if (user?.id) {
+            void storePendingFavouriteDrop(user.id, place).then(() => {
+              router.push('/(customer)/home');
+            });
+          }
+        }}
+      />
+
       <RatingModal
         visible={ratingOpen}
         rideId={id}
@@ -800,6 +874,24 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
+    },
+    rideSkeleton: {
+      width: '100%',
+      flex: 1,
+      gap: 12,
+    },
+    rideSkeletonHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 16,
+      paddingTop: 48,
+    },
+    rideSkeletonCard: {
+      marginHorizontal: 16,
+      height: 132,
+      gap: 9,
+      justifyContent: 'center',
     },
     header: {
       flexDirection: 'row',
@@ -830,6 +922,19 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
     mapBox: {
       height: 240,
       backgroundColor: c.mapBackground,
+    },
+    mapToggleBtn: {
+      position: 'absolute',
+      top: 10,
+      right: 10,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(15, 23, 42, 0.72)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.28)',
     },
     pendingPill: {
       position: 'absolute',

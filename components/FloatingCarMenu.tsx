@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Animated,
   Easing,
   Modal,
@@ -36,6 +35,7 @@ import {
   type FavouriteDropLocation,
 } from '@/lib/favourites';
 import { playDoorOpenSound } from '@/lib/soundEffects';
+import { SkeletonBlock, SkeletonCard } from './Skeleton';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
 
@@ -114,6 +114,10 @@ export function FloatingCarMenu({ role, userId, onPickDrop, currentDrop }: Props
   const doorAnim = useRef(new Animated.Value(0)).current;
   const mounted = useRef(true);
   const handlersRef = useRef<{ onTap: () => void }>({ onTap: () => {} });
+  const userRef = useRef(userId);
+  userRef.current = userId;
+  const roleRef = useRef(role);
+  roleRef.current = role;
 
   useEffect(
     () => () => {
@@ -158,13 +162,15 @@ export function FloatingCarMenu({ role, userId, onPickDrop, currentDrop }: Props
       const next = clampPosition(x, y);
       posRef.current = next;
       pos.setValue(next);
-      if (persist && userId) {
-        void AsyncStorage.setItem(`${POSITION_PREFIX}${role}/${userId}`, JSON.stringify(next)).catch(
-          () => {},
-        );
+      const persistUser = userRef.current;
+      if (persist && persistUser) {
+        void AsyncStorage.setItem(
+          `${POSITION_PREFIX}${roleRef.current}/${persistUser}`,
+          JSON.stringify(next),
+        ).catch(() => {});
       }
     },
-    [clampPosition, pos, role, userId],
+    [clampPosition, pos],
   );
 
   useEffect(() => {
@@ -738,7 +744,18 @@ export function FloatingCarMenu({ role, userId, onPickDrop, currentDrop }: Props
                   ) : null}
 
                   {busyData ? (
-                    <Text style={styles.emptyText}>Loading saved drivers…</Text>
+                    <View style={styles.skeletonList} accessibilityLabel="Loading saved drivers">
+                      <SkeletonCard height={82} style={styles.skeletonCard}>
+                        <View style={styles.skeletonRow}>
+                          <SkeletonBlock width={38} height={38} radius={19} />
+                          <View style={{ flex: 1, gap: 6 }}>
+                            <SkeletonBlock width="52%" height={12} />
+                            <SkeletonBlock width="38%" height={10} />
+                          </View>
+                        </View>
+                        <SkeletonBlock width="72%" height={26} radius={9} />
+                      </SkeletonCard>
+                    </View>
                   ) : drivers.length === 0 ? (
                     <Text style={styles.emptyText}>No favourite drivers saved yet.</Text>
                   ) : (
@@ -1043,7 +1060,18 @@ export function FloatingCarMenu({ role, userId, onPickDrop, currentDrop }: Props
                   ) : null}
 
                   {busyData ? (
-                    <Text style={styles.emptyText}>Loading saved customers…</Text>
+                    <View style={styles.skeletonList} accessibilityLabel="Loading saved customers">
+                      <SkeletonCard height={82} style={styles.skeletonCard}>
+                        <View style={styles.skeletonRow}>
+                          <SkeletonBlock width={38} height={38} radius={19} />
+                          <View style={{ flex: 1, gap: 6 }}>
+                            <SkeletonBlock width="52%" height={12} />
+                            <SkeletonBlock width="38%" height={10} />
+                          </View>
+                        </View>
+                        <SkeletonBlock width="72%" height={26} radius={9} />
+                      </SkeletonCard>
+                    </View>
                   ) : customers.length === 0 ? (
                     <Text style={styles.emptyText}>No favourite customers saved yet.</Text>
                   ) : (
@@ -1375,6 +1403,20 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       color: c.text,
       fontSize: 12.5,
       fontWeight: '700',
+    },
+    skeletonList: {
+      gap: 8,
+    },
+    skeletonCard: {
+      height: 82,
+      gap: 8,
+      padding: 10,
+      justifyContent: 'center',
+    },
+    skeletonRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 9,
     },
     emptyText: {
       color: c.textMuted,

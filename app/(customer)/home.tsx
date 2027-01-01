@@ -2,6 +2,8 @@ import { devLog } from '@/lib/logger';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
+  Easing,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -21,6 +23,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
 import { CustomerActiveRideCard } from '@/components/CustomerActiveRideCard';
+import { FloatingCarMenu } from '@/components/FloatingCarMenu';
 import { MapView } from '@/components/MapView';
 import { SavePlaceModal } from '@/components/SavePlaceModal';
 import { ScenicHero } from '@/components/ScenicBackdrop';
@@ -36,6 +39,7 @@ import {
   CUSTOMER_PRESENCE_TTL_MS,
   roundApprox,
 } from '@/lib/discovery';
+import { consumePendingFavouriteDrop } from '@/lib/favourites';
 import { reverseGeocodeDetails } from '@/lib/geocoding';
 import { getCurrentLocation, type Coordinates } from '@/lib/location';
 import {
@@ -63,6 +67,8 @@ import { useAuthStore } from '@/store/authStore';
 const DEFAULT_MAP_CENTER: Coordinates = { latitude: 28.5466, longitude: 68.2231 };
 const PRESENCE_STORAGE_KEY = '@deraride/customer-presence-enabled';
 const BOOKING_TIMEOUT_MS = RIDE_RPC_TIMEOUT_MS;
+const MAP_COLLAPSED_HEIGHT = 176;
+const MAP_EXPANDED_HEIGHT = 332;
 const BOOKING_TIMEOUT_MESSAGE = 'Timed out waiting for book_ride. Check your connection and try again.';
 
 function isCoordinateLabel(value: string) {
@@ -112,6 +118,9 @@ export default function Home() {
     place: PlaceValue;
   } | null>(null);
   const [repeatBusy, setRepeatBusy] = useState(false);
+  const [mapExpanded, setMapExpanded] = useState(false);
+  const [mapResizeTick, setMapResizeTick] = useState(0);
+  const mapHeightAnim = useRef(new Animated.Value(0)).current;
   const mounted = useRef(true);
   const pickupTouchedRef = useRef(false);
   const routeSeq = useRef(0);
@@ -176,11 +185,40 @@ export default function Home() {
             error instanceof Error ? error.message : String(error),
           );
         });
+      void consumePendingFavouriteDrop(user.id)
+        .then(place => {
+          if (!active || !place) return;
+          setDrop({
+            address: place.address,
+            city: place.city || '',
+            coords: place.coords ?? null,
+            source: 'saved',
+          });
+          setMapTarget('drop');
+          setBookingNotice(`Favourite drop "${place.label}" loaded.`);
+        })
+        .catch(() => {});
       return () => {
         active = false;
       };
     }, [applyRepeatDraft, refreshActiveRide, user?.id]),
   );
+
+  function toggleMapSize() {
+    const next = !mapExpanded;
+    setMapExpanded(next);
+    Animated.timing(mapHeightAnim, {
+      toValue: next ? 1 : 0,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+    // Trigger Leaflet invalidateSize at the start and once the height settle completes.
+    setMapResizeTick(tick => tick + 1);
+    setTimeout(() => {
+      if (mounted.current) setMapResizeTick(tick => tick + 1);
+    }, 310);
+  }
 
   useEffect(() => {
     if (!user?.id) {
@@ -802,13 +840,24 @@ export default function Home() {
           </View>
         </ScenicHero>
 
-        <View style={styles.mapBox}>
+        <Animated.View
+          style={[
+            styles.mapBox,
+            {
+              height: mapHeightAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [MAP_COLLAPSED_HEIGHT, MAP_EXPANDED_HEIGHT],
+              }),
+            },
+          ]}
+        >
           <MapView
             center={mapCenter}
             drop={drop.coords ?? undefined}
             route={route}
             mapDark={isDark}
             mapBackground={colors.mapBackground}
+            invalidateKey={`${mapExpanded ? 'big' : 'small'}-${mapResizeTick}`}
             onPress={location => void handleMapTap(location)}
           />
           <View style={styles.mapHint} pointerEvents="none">
@@ -817,7 +866,19 @@ export default function Home() {
               Tap map to set {mapTarget === 'pickup' ? 'Pickup' : 'Drop'}
             </Text>
           </View>
-        </View>
+          <Pressable
+            onPress={toggleMapSize}
+            accessibilityRole="button"
+            accessibilityLabel={mapExpanded ? 'Collapse inline map' : 'Expand inline map'}
+            style={styles.mapToggleBtn}
+          >
+            <Ionicons
+              name={mapExpanded ? 'contract-outline' : 'expand-outline'}
+              size={16}
+              color="#ffffff"
+            />
+          </Pressable>
+        </Animated.View>
 
         {activeRide ? (
           <CustomerActiveRideCard
@@ -832,7 +893,8 @@ export default function Home() {
         <ScrollView
           ref={scrollRef}
           style={styles.panelScroll}
-          contentContainerStyle={[styles.panel, { paddingBottom: tabSpace + 26 }]}
+          contentContainerStyle={[styles.panel, { paddingBottom: tabSpace + 44 }]}
+          scrollIndicatorInsets={{ bottom: tabSpace + 18 }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           onScrollBeginDrag={Keyboard.dismiss}
@@ -1012,6 +1074,25 @@ export default function Home() {
         </ScrollView>
 
         <BottomTabBar role="customer" active="home" />
+        <FloatingCarMenu
+          role="customer"
+          userId={user?.id}
+          currentDrop={{
+            address: drop.address,
+            city: drop.city,
+            coords: drop.coords,
+          }}
+          onPickDrop={place => {
+            setDrop({
+              address: place.address,
+              city: place.city || '',
+              coords: place.coords ?? null,
+              source: 'saved',
+            });
+            setMapTarget('drop');
+            setBookingNotice(`Favourite drop "${place.label}" loaded.`);
+          }}
+        />
       </View>
 
       <SavePlaceModal
@@ -1053,8 +1134,7 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       marginTop: 2,
     },
     mapBox: {
-      height: '29%',
-      minHeight: 165,
+      minHeight: MAP_COLLAPSED_HEIGHT,
       marginHorizontal: 12,
       marginTop: 10,
       borderRadius: 22,
@@ -1080,8 +1160,22 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       fontSize: 11,
       fontWeight: '700',
     },
+    mapToggleBtn: {
+      position: 'absolute',
+      top: 8,
+      right: 8,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(15, 23, 42, 0.72)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.28)',
+    },
     panelScroll: {
       flex: 1,
+      minHeight: 0,
     },
     panel: {
       paddingHorizontal: 14,
