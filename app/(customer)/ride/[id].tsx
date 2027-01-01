@@ -520,8 +520,14 @@ export default function CustomerRide() {
   const mapCenter = live.driver ?? pickup ?? drop ?? undefined;
   const distanceToPickup =
     live.driver && pickup ? haversineKm(live.driver, pickup) : null;
+  const routeTarget = ride.status === 'in_progress' ? drop : pickup;
+  const routeTargetKey = routeTarget
+    ? `${routeTarget.latitude.toFixed(4)},${routeTarget.longitude.toFixed(4)}`
+    : '';
   const mapFitToken = [
     id,
+    ride.status,
+    routeTargetKey,
     ride.driver_id ?? 'unassigned',
     live.driver ? 'driver-live' : 'waiting-driver',
     pickup ? `${pickup.latitude.toFixed(4)},${pickup.longitude.toFixed(4)}` : '',

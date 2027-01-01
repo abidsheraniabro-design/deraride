@@ -542,8 +542,14 @@ export default function DriverRide() {
   const statusText = STATUS_LABEL[ride.status] || ride.status.replace('_', ' ');
   const customerDistance =
     live.driver && live.customer ? haversineKm(live.driver, live.customer) : null;
+  const routeTarget = ride.status === 'in_progress' ? drop : pickup;
+  const routeTargetKey = routeTarget
+    ? `${routeTarget.latitude.toFixed(4)},${routeTarget.longitude.toFixed(4)}`
+    : '';
   const mapFitToken = [
     id,
+    ride.status,
+    routeTargetKey,
     ride.driver_id ?? 'unassigned',
     live.driver ? 'driver-live' : 'waiting-driver',
     live.customer ? 'customer-live' : 'waiting-customer',
@@ -587,6 +593,7 @@ export default function DriverRide() {
             recenter={false}
             mapDark={isDark}
             mapBackground={colors.mapBackground}
+            invalidateKey={otpOpen}
           />
         ) : null}
       </View>
