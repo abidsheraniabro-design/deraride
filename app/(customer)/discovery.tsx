@@ -15,6 +15,7 @@ import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
+import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton';
 import { ImagePreviewModal } from '@/components/ImagePreviewModal';
 import { MapView } from '@/components/MapView';
 import { ScenicHero } from '@/components/ScenicBackdrop';
@@ -350,9 +351,20 @@ export default function CustomerDiscovery() {
         )}
 
         {loading ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={styles.centerText}>Looking for drivers nearby…</Text>
+          <View style={styles.skeletonList} accessibilityLabel="Loading nearby drivers">
+            {[0, 1, 2].map(index => (
+              <SkeletonCard key={index} height={136} style={styles.driverSkeleton}>
+                <View style={styles.driverSkeletonTop}>
+                  <SkeletonBlock width={48} height={48} radius={24} />
+                  <View style={{ flex: 1, gap: 7 }}>
+                    <SkeletonBlock width="56%" height={14} />
+                    <SkeletonBlock width="38%" height={11} />
+                    <SkeletonBlock width="72%" height={11} />
+                  </View>
+                </View>
+                <SkeletonBlock height={34} radius={11} />
+              </SkeletonCard>
+            ))}
           </View>
         ) : drivers.length === 0 ? (
           <View style={styles.emptyCard}>
@@ -603,6 +615,19 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
     centerText: {
       color: c.textMuted,
       fontSize: 13,
+    },
+    skeletonList: {
+      gap: 10,
+    },
+    driverSkeleton: {
+      height: 136,
+      gap: 10,
+      justifyContent: 'center',
+    },
+    driverSkeletonTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
     },
     emptyCard: {
       alignItems: 'center',

@@ -16,6 +16,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { BottomTabBar, useTabBarSpace } from '@/components/BottomTabBar';
+import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton';
 import { MapView } from '@/components/MapView';
 import { ScenicHero } from '@/components/ScenicBackdrop';
 import { placeText } from '@/lib/contact';
@@ -490,9 +491,21 @@ export default function DriverDiscovery() {
         </Text>
 
         {loading ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={styles.centerText}>Looking for pending requests…</Text>
+          <View style={styles.skeletonList} accessibilityLabel="Loading pending requests">
+            {[0, 1, 2].map(index => (
+              <SkeletonCard key={index} height={158} style={styles.requestSkeleton}>
+                <View style={styles.driverSkeletonTop}>
+                  <SkeletonBlock width={46} height={46} radius={23} />
+                  <View style={{ flex: 1, gap: 6 }}>
+                    <SkeletonBlock width="50%" height={14} />
+                    <SkeletonBlock width="35%" height={11} />
+                  </View>
+                </View>
+                <SkeletonBlock width="80%" height={12} />
+                <SkeletonBlock width="66%" height={12} />
+                <SkeletonBlock height={36} radius={12} />
+              </SkeletonCard>
+            ))}
           </View>
         ) : rides.length === 0 ? (
           <View style={styles.emptyCard}>
@@ -866,6 +879,19 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
     centerText: {
       color: c.textMuted,
       fontSize: 13,
+    },
+    skeletonList: {
+      gap: 10,
+    },
+    requestSkeleton: {
+      height: 158,
+      gap: 9,
+      justifyContent: 'center',
+    },
+    driverSkeletonTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
     },
     emptyCard: {
       alignItems: 'center',
