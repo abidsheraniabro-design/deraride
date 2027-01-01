@@ -294,7 +294,7 @@ type Props = {
   /** Keep the viewport centred on `center` as it changes. Defaults to true when there is no drop. */
   recenter?: boolean;
   onPress?: (location: Coordinates) => void;
-  /** Use dark map tiles/background for Midnight Drive and Royal Dusk. */
+  /** Use dark map tiles/background when explicitly requested. */
   mapDark?: boolean;
   mapBackground?: string;
   /** Changing this value asks the map to re-measure its layout (e.g. OTP modal closed). */

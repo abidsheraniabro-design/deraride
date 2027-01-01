@@ -150,7 +150,7 @@ export function FloatingCarMenu({ role, userId, onPickDrop, currentDrop }: Props
     const minX = -PILL_W + PEEK_WIDTH;
     const maxX = width - PEEK_WIDTH;
     const minY = Math.max(54, safe.top + 12);
-    const maxY = Math.max(minY, height - PILL_H - Math.max(safe.bottom, 12) - 96);
+    const maxY = Math.max(minY, height - PILL_H - Math.max(safe.bottom, 12) - 104);
     return {
       x: Math.min(maxX, Math.max(minX, x)),
       y: Math.min(maxY, Math.max(minY, y)),
@@ -285,7 +285,7 @@ export function FloatingCarMenu({ role, userId, onPickDrop, currentDrop }: Props
         const minX = -PILL_W + PEEK_WIDTH;
         const maxX = width - PEEK_WIDTH;
         const minY = Math.max(54, safe.top + 12);
-        const maxY = Math.max(minY, height - PILL_H - Math.max(safe.bottom, 12) - 96);
+        const maxY = Math.max(minY, height - PILL_H - Math.max(safe.bottom, 12) - 104);
         pos.setValue({
           x: Math.min(maxX, Math.max(minX, startRef.current.x + gesture.dx)),
           y: Math.min(maxY, Math.max(minY, startRef.current.y + gesture.dy)),
@@ -299,7 +299,7 @@ export function FloatingCarMenu({ role, userId, onPickDrop, currentDrop }: Props
         }
         const { width, height, insets: safe } = screenRef.current;
         const minY = Math.max(54, safe.top + 12);
-        const maxY = Math.max(minY, height - PILL_H - Math.max(safe.bottom, 12) - 96);
+        const maxY = Math.max(minY, height - PILL_H - Math.max(safe.bottom, 12) - 104);
         let rawX = startRef.current.x + gesture.dx;
         const rawY = Math.min(maxY, Math.max(minY, startRef.current.y + gesture.dy));
         if (rawX <= EDGE_SNAP) rawX = -PILL_W + PEEK_WIDTH;

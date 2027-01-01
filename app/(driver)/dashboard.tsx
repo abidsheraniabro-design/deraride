@@ -981,7 +981,7 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       minWidth: 0,
     },
     heroKicker: {
-      color: '#99F6E4',
+      color: c.onDarkMuted,
       fontSize: 10,
       fontWeight: '800',
       letterSpacing: 1,
