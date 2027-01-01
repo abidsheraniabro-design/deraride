@@ -336,7 +336,7 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       gap: 12,
     },
     loadingText: {
-      color: '#ccfbf1',
+      color: c.onDarkMuted,
       fontSize: 14,
       fontWeight: '600',
     },
