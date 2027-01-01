@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  Easing,
   Keyboard,
   Pressable,
   StyleSheet,
@@ -12,6 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import { NeonRing } from '@/components/NeonRing';
 import { useTheme } from '@/lib/theme';
 
 export type TabRole = 'customer' | 'driver';
@@ -103,9 +105,11 @@ type Props = {
 };
 
 /**
- * Premium floating pill dock with a true SVG cut-out notch and an animated
- * glowing indicator around the active tab. Hides itself while the keyboard is
- * open so chat/search inputs are never covered.
+ * Premium floating pill dock with a true SVG cut-out notch, a smooth sliding
+ * active bubble with a rotating neon ring, and cross-fading labels/icons.
+ * Hides itself while the keyboard is open so chat/search inputs are never
+ * covered. `useTabBarSpace()` includes the safe-area inset so content always
+ * clears the dock and its floating active bubble.
  */
 export function BottomTabBar({ role, active }: Props) {
   const { colors } = useTheme();
@@ -123,7 +127,9 @@ export function BottomTabBar({ role, active }: Props) {
   const activeCenter = (activeIndex + 0.5) * tabWidth;
   const bottom = Math.max(insets.bottom, TAB_BAR_BOTTOM_GAP);
   const bubbleX = useRef(new Animated.Value(activeCenter - BUBBLE_SIZE / 2)).current;
+  const bubblePop = useRef(new Animated.Value(1)).current;
   const previousIndex = useRef(activeIndex);
+  const hasMounted = useRef(false);
 
   useEffect(() => {
     const showEvent = 'keyboardDidShow';
@@ -146,10 +152,20 @@ export function BottomTabBar({ role, active }: Props) {
     Animated.spring(bubbleX, {
       toValue: target,
       useNativeDriver: true,
-      speed: 18,
-      bounciness: 7,
+      speed: 13,
+      bounciness: 8,
     }).start();
-  }, [activeCenter, activeIndex, bubbleX]);
+    if (hasMounted.current) {
+      bubblePop.setValue(0.72);
+      Animated.spring(bubblePop, {
+        toValue: 1,
+        useNativeDriver: true,
+        speed: 18,
+        bounciness: 10,
+      }).start();
+    }
+    hasMounted.current = true;
+  }, [activeCenter, activeIndex, bubblePop, bubbleX]);
 
   const path = useMemo(
     () => dockPath(dockWidth, TAB_BAR_HEIGHT, activeCenter),
@@ -183,10 +199,17 @@ export function BottomTabBar({ role, active }: Props) {
             backgroundColor: colors.primary,
             borderColor: colors.accent,
             shadowColor: colors.accent,
-            transform: [{ translateX: bubbleX }],
+            transform: [{ translateX: bubbleX }, { scale: bubblePop }],
           },
         ]}
       >
+        <NeonRing
+          width={BUBBLE_SIZE + 10}
+          height={BUBBLE_SIZE + 10}
+          radius={(BUBBLE_SIZE + 10) / 2}
+          strokeWidth={2.2}
+          style={styles.bubbleNeon}
+        />
         <Ionicons
           name={tabs[activeIndex]?.iconActive ?? 'ellipse'}
           size={25}
@@ -198,37 +221,91 @@ export function BottomTabBar({ role, active }: Props) {
         {tabs.map((tab, index) => {
           const selected = index === activeIndex;
           return (
-            <Pressable
+            <TabButton
               key={tab.key}
-              accessibilityRole="tab"
-              accessibilityState={{ selected }}
-              accessibilityLabel={`${tab.label} tab`}
+              tab={tab}
+              selected={selected}
+              inactiveColor={colors.onDark}
+              activeColor={colors.accent}
               onPress={() => {
                 if (selected) return;
                 router.replace(tab.route as Parameters<typeof router.replace>[0]);
               }}
-              style={styles.tab}
-            >
-              {!selected ? (
-                <Ionicons name={tab.icon} size={22} color={colors.onDark} style={styles.tabIcon} />
-              ) : (
-                <View style={styles.tabIconSpacer} />
-              )}
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.tabLabel,
-                  { color: colors.onDarkMuted },
-                  selected && { color: colors.accent, fontWeight: '800' },
-                ]}
-              >
-                {tab.label}
-              </Text>
-            </Pressable>
+            />
           );
         })}
       </View>
     </View>
+  );
+}
+
+function TabButton({
+  tab,
+  selected,
+  inactiveColor,
+  activeColor,
+  onPress,
+}: {
+  tab: (typeof CUSTOMER_TABS)[number];
+  selected: boolean;
+  inactiveColor: string;
+  activeColor: string;
+  onPress: () => void;
+}) {
+  const anim = useRef(new Animated.Value(selected ? 1 : 0)).current;
+
+  useEffect(() => {
+    Animated.spring(anim, {
+      toValue: selected ? 1 : 0,
+      useNativeDriver: true,
+      speed: 16,
+      bounciness: 6,
+    }).start();
+  }, [anim, selected]);
+
+  const iconOpacity = anim.interpolate({ inputRange: [0, 1], outputRange: [0.92, 0] });
+  const iconScale = anim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.82] });
+  const labelScale = anim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.06] });
+  const labelOpacity = anim.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
+
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityState={{ selected }}
+      accessibilityLabel={`${tab.label} tab`}
+      onPress={onPress}
+      style={styles.tab}
+    >
+      {!selected ? (
+        <Animated.View
+          style={[
+            styles.tabIconWrap,
+            {
+              opacity: iconOpacity,
+              transform: [{ scale: iconScale }],
+            },
+          ]}
+        >
+          <Ionicons name={tab.icon} size={22} color={inactiveColor} />
+        </Animated.View>
+      ) : (
+        <View style={styles.tabIconSpacer} />
+      )}
+      <Animated.Text
+        numberOfLines={1}
+        style={[
+          styles.tabLabel,
+          {
+            color: selected ? activeColor : inactiveColor,
+            opacity: labelOpacity,
+            transform: [{ scale: labelScale }],
+          },
+          selected && styles.tabLabelActive,
+        ]}
+      >
+        {tab.label}
+      </Animated.Text>
+    </Pressable>
   );
 }
 
@@ -258,9 +335,11 @@ const styles = StyleSheet.create({
     paddingBottom: 9,
     gap: 2,
   },
-  tabIcon: {
+  tabIconWrap: {
+    height: 24,
     marginBottom: 2,
-    opacity: 0.92,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabIconSpacer: {
     height: 24,
@@ -270,6 +349,9 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '600',
     letterSpacing: 0.2,
+  },
+  tabLabelActive: {
+    fontWeight: '800',
   },
   bubble: {
     position: 'absolute',
@@ -286,5 +368,10 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 0 },
     elevation: 12,
     zIndex: 3,
+  },
+  bubbleNeon: {
+    position: 'absolute',
+    left: -7,
+    top: -7,
   },
 });
