@@ -16,7 +16,7 @@ import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideStartOtpModal } from '@/components/RideStartOtpModal';
 import { ScenicHero } from '@/components/ScenicBackdrop';
 import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
-import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
+import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
 import { placeText } from '@/lib/contact';
 import { cancelRide, releaseRide } from '@/lib/rideActions';
 import { notifyRideCancelled } from '@/lib/rideSession';
@@ -126,13 +126,7 @@ export default function Dashboard() {
   const requestSoundEnabled = useSoundStore(s => s.rideRequestSound);
   const { ride: activeRide, setRide: setActiveRide, refresh: refreshActiveRide, markCancelled } =
     useDriverActiveRide(user?.id);
-  const {
-    status: realtimeStatus,
-    setStatus: setRealtimeStatus,
-    lastEventAt,
-    lastEventType,
-    markEvent,
-  } = useRealtimeDebug();
+  const { setStatus: setRealtimeStatus, markEvent } = useRealtimeDebugActions('requests');
   const seenRideIds = useRef(new Set<string>());
   const incomingRef = useRef<Ride | null>(null);
   const ridesRef = useRef<Ride[]>([]);
@@ -148,6 +142,16 @@ export default function Dashboard() {
     setIncomingState(ride);
     if (!ride) setAlertRideId(null);
   }, []);
+
+  const closeOtp = useCallback(() => setOtpRide(null), []);
+  const handleOtpStarted = useCallback(
+    (started: Ride) => {
+      setActiveRide(started);
+      setOtpRide(null);
+      setPanelOpen(false);
+    },
+    [setActiveRide],
+  );
 
   const clearIncoming = useCallback(() => {
     incomingRef.current = null;
@@ -692,12 +696,7 @@ export default function Dashboard() {
           </LinearGradient>
         </Pressable>
       </View>
-      <RealtimeDebugLine
-        label="requests"
-        status={realtimeStatus}
-        lastEventAt={lastEventAt}
-        lastEventType={lastEventType}
-      />
+      <RealtimeDebugLine label="requests" />
       <DriverScoreBadge driverId={user.id} />
       <DriverEarningsSummary driverId={user.id} refreshKey={activeRide ? 1 : 2} />
       <View style={styles.sectionHeader}>
@@ -810,12 +809,8 @@ export default function Dashboard() {
     <RideStartOtpModal
       visible={Boolean(otpRide)}
       rideId={otpRide?.id ?? ''}
-      onClose={() => setOtpRide(null)}
-      onStarted={started => {
-        setActiveRide(started);
-        setOtpRide(null);
-        setPanelOpen(false);
-      }}
+      onClose={closeOtp}
+      onStarted={handleOtpStarted}
     />
 
     <DriverRequestPopup

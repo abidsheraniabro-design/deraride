@@ -1,5 +1,5 @@
 import { devLog } from '@/lib/logger';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,7 +23,7 @@ import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideContactCard } from '@/components/RideContactCard';
 import { RideSafetyActions } from '@/components/RideSafetyActions';
 import { RideStartOtpModal } from '@/components/RideStartOtpModal';
-import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
+import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
@@ -38,6 +38,7 @@ import {
   type RideDriverSummary,
 } from '@/lib/rideShare';
 import { routeBetween } from '@/lib/routing';
+import { shouldApplyRide } from '@/lib/rideSync';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
 import { useAuthStore } from '@/store/authStore';
@@ -65,6 +66,12 @@ export default function DriverRide() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const [ride, setRide] = useState<Ride>();
+  const rideRef = useRef<Ride | undefined>(undefined);
+  const realtimeStampRef = useRef(0);
+  const setRideState = useCallback((next: Ride | undefined) => {
+    rideRef.current = next;
+    setRide(next);
+  }, []);
   const [updating, setUpdating] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [agreedFare, setAgreedFare] = useState('');
@@ -75,13 +82,7 @@ export default function DriverRide() {
   const [driverSummary, setDriverSummary] = useState<RideDriverSummary>(EMPTY_DRIVER_SUMMARY);
   const routeKey = useRef('');
   const mountedRef = useRef(true);
-  const {
-    status: realtimeStatus,
-    setStatus: setRealtimeStatus,
-    lastEventAt,
-    lastEventType,
-    markEvent,
-  } = useRealtimeDebug();
+  const { setStatus: setRealtimeStatus, markEvent } = useRealtimeDebugActions('ride');
   const scrollRef = useRef<ScrollView>(null);
   const fareInputRef = useRef<TextInput>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -112,15 +113,15 @@ export default function DriverRide() {
     const label = `driver-ride:${id}`;
 
     const applyRide = (row: Ride) => {
-      if (!mounted) return;
+      if (!mounted) return false;
+      if (!shouldApplyRide(rideRef.current, row)) return false;
       terminal = row.status === 'completed' || row.status === 'cancelled';
-      setRide(previous => {
-        if (!previous) return row;
-        return JSON.stringify(previous) === JSON.stringify(row) ? previous : row;
-      });
+      setRideState(row);
+      return true;
     };
 
     const loadRide = async () => {
+      const startedAt = Date.now();
       try {
         const { data, error } = await supabase.from('rides').select('*').eq('id', id).maybeSingle();
         if (!mounted) return;
@@ -128,6 +129,9 @@ export default function DriverRide() {
           devLog('[driver-ride] fallback fetch failed', error.message);
           return;
         }
+        // A Realtime event arrived while this request was in flight: its row
+        // is newer than the poll snapshot.
+        if (realtimeStampRef.current > startedAt) return;
         if (data) applyRide(data as Ride);
       } catch (error) {
         devLog(
@@ -161,11 +165,11 @@ export default function DriverRide() {
             { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${id}` },
             payload => {
               if (!mounted) return;
+              realtimeStampRef.current = Date.now();
               logRealtimePayload(label, payload);
               const row = payload.new as Ride;
               if (row?.id) {
-                applyRide(row);
-                markEvent(payload.eventType ?? 'UPDATE');
+                if (applyRide(row)) markEvent(payload.eventType ?? 'UPDATE');
               }
             },
           );
@@ -192,7 +196,7 @@ export default function DriverRide() {
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [id, markEvent, setRealtimeStatus]);
+  }, [id, markEvent, setRideState, setRealtimeStatus]);
 
   const isActive = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
   const live = useRideLiveLocation({
@@ -326,7 +330,7 @@ export default function DriverRide() {
         Alert.alert('Could not save the agreed fare', error.message);
         return;
       }
-      if (data) setRide(data as Ride);
+      if (data) setRideState(data as Ride);
       Alert.alert('Agreed fare saved', `PKR ${value.toFixed(0)} is visible to the customer.`);
     } catch (error) {
       if (mountedRef.current) {
@@ -355,7 +359,8 @@ export default function DriverRide() {
         return;
       }
       notifyRideCancelled(ride.id);
-      setRide(previous =>
+      const previous = rideRef.current;
+      setRideState(
         previous
           ? { ...previous, status: 'cancelled', cancelled_at: new Date().toISOString() }
           : previous,
@@ -382,7 +387,8 @@ export default function DriverRide() {
         Alert.alert('Could not release ride', error);
         return;
       }
-      setRide(previous =>
+      const previous = rideRef.current;
+      setRideState(
         previous
           ? { ...previous, status: 'pending', driver_id: null, accepted_at: null }
           : previous,
@@ -453,7 +459,7 @@ export default function DriverRide() {
         Alert.alert('Could not update ride', error.message);
         return;
       }
-      if (data) setRide(data as Ride);
+      if (data) setRideState(data as Ride);
     } catch (error) {
       if (mountedRef.current) {
         Alert.alert(
@@ -465,6 +471,15 @@ export default function DriverRide() {
       if (mountedRef.current) setUpdating(false);
     }
   }
+
+  const closeOtp = useCallback(() => setOtpOpen(false), []);
+  const handleOtpStarted = useCallback(
+    (started: Ride) => {
+      setRideState(started);
+      setOtpOpen(false);
+    },
+    [setRideState],
+  );
 
   if (!ride) {
     return (
@@ -556,12 +571,7 @@ export default function DriverRide() {
         </View>
       </View>
 
-      <RealtimeDebugLine
-        label="ride"
-        status={realtimeStatus}
-        lastEventAt={lastEventAt}
-        lastEventType={lastEventType}
-      />
+      <RealtimeDebugLine label="ride" />
 
       <View style={styles.mapBox}>
         {mapCenter ? (
@@ -762,11 +772,8 @@ export default function DriverRide() {
       <RideStartOtpModal
         visible={otpOpen}
         rideId={id}
-        onClose={() => setOtpOpen(false)}
-        onStarted={started => {
-          setRide(started);
-          setOtpOpen(false);
-        }}
+        onClose={closeOtp}
+        onStarted={handleOtpStarted}
       />
     </View>
   );

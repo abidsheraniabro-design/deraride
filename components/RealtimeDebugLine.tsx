@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useRealtimeDebugState } from '@/hooks/useRealtimeDebug';
 import { useTheme } from '@/lib/theme';
 import { useDebugStore } from '@/store/debugStore';
 
@@ -12,25 +13,22 @@ function clock(value: number | null) {
 
 /**
  * Small diagnostics strip shown on ride/chat/dashboard screens while testing
- * Realtime: channel status + timestamp of the last received event.
+ * Realtime: channel status + timestamp of the last received event. It
+ * subscribes to its own external debug store so events only re-render this
+ * strip, never the parent screen or the OTP modal.
  *
  * Visible automatically in __DEV__ builds; in release builds it is hidden
  * unless the tester opts in from Profile → Realtime diagnostics.
  */
-export function RealtimeDebugLine({
+export const RealtimeDebugLine = memo(function RealtimeDebugLine({
   label,
-  status,
-  lastEventAt,
-  lastEventType,
 }: {
   label: string;
-  status: string;
-  lastEventAt: number | null;
-  lastEventType?: string | null;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const diagnosticsEnabled = useDebugStore(s => s.realtimeDiagnostics);
+  const { status, lastEventAt, lastEventType } = useRealtimeDebugState(label);
   if (!__DEV__ && !diagnosticsEnabled) return null;
   const healthy = status === 'SUBSCRIBED';
   return (
@@ -42,7 +40,7 @@ export function RealtimeDebugLine({
       </Text>
     </View>
   );
-}
+});
 
 const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
   StyleSheet.create({

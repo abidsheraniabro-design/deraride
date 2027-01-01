@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -25,7 +25,7 @@ type Props = {
 };
 
 /** Driver confirmation dialog that verifies the customer's 4-digit start OTP. */
-export function RideStartOtpModal({
+function RideStartOtpModalBase({
   visible,
   rideId,
   customerName,
@@ -74,20 +74,16 @@ export function RideStartOtpModal({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={() => {
-        if (!submitting) onClose();
-      }}
+      onRequestClose={onClose}
       statusBarTranslucent
     >
       <KeyboardAvoidingView
         style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={() => {
-            if (!submitting) onClose();
-          }}
+          onPress={onClose}
           accessibilityRole="button"
           accessibilityLabel="Close start OTP dialog"
         />
@@ -111,7 +107,6 @@ export function RideStartOtpModal({
               </Text>
             </View>
             <Pressable
-              disabled={submitting}
               onPress={onClose}
               hitSlop={10}
               accessibilityRole="button"
@@ -134,7 +129,6 @@ export function RideStartOtpModal({
             textContentType="oneTimeCode"
             autoComplete="one-time-code"
             maxLength={4}
-            editable={!submitting}
             placeholder="••••"
             placeholderTextColor={colors.textMuted}
             style={[styles.input, error ? styles.inputError : null]}
@@ -149,11 +143,10 @@ export function RideStartOtpModal({
 
           <View style={styles.actions}>
             <Pressable
-              disabled={submitting}
               onPress={onClose}
               accessibilityRole="button"
               accessibilityLabel="Cancel start ride"
-              style={[styles.cancelBtn, submitting && styles.disabled]}
+              style={styles.cancelBtn}
             >
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
@@ -182,6 +175,8 @@ export function RideStartOtpModal({
     </Modal>
   );
 }
+
+export const RideStartOtpModal = memo(RideStartOtpModalBase);
 
 const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
   StyleSheet.create({

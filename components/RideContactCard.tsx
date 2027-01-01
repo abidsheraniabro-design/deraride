@@ -1,5 +1,5 @@
 import { devLog } from '@/lib/logger';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
   Image,
@@ -13,6 +13,7 @@ import { initials, openExternalUrl, telUrl, whatsappUrl } from '@/lib/contact';
 import { cityFromAddress, getCachedCity } from '@/lib/geocoding';
 import { ensureRealtimeAuth, logRealtimePayload, observeChannel } from '@/lib/realtime';
 import { useRideLiveLocation } from '@/lib/rideLive';
+import { shouldApplyRide } from '@/lib/rideSync';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
@@ -62,6 +63,8 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
   const [ride, setRide] = useState<RideRow | null>(null);
+  const rideRef = useRef<RideRow | null>(null);
+  const lastRealtimeAtRef = useRef(0);
   const [profile, setProfile] = useState<OtherProfile | null>(null);
   const [profileDone, setProfileDone] = useState(false);
   const [car, setCar] = useState<OtherCar | null>(null);
@@ -72,6 +75,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   const [preview, setPreview] = useState<{ uri: string; title: string } | null>(null);
 
   const loadRide = useCallback(async () => {
+    const startedAt = Date.now();
     try {
       const { data, error } = await supabase
         .from('rides')
@@ -84,6 +88,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
         devLog('[ride-contact] ride load failed', error.message);
         return null;
       }
+      if (lastRealtimeAtRef.current > startedAt) return null;
       return (data as RideRow | null) ?? null;
     } catch (error) {
       devLog(
@@ -96,10 +101,11 @@ export function RideContactCard({ rideId }: { rideId: string }) {
 
   const applyRide = useCallback((row: RideRow | null) => {
     if (!row) return;
-    setRide(previous => {
-      if (previous && JSON.stringify(previous) === JSON.stringify(row)) return previous;
-      return previous ? { ...previous, ...row } : row;
-    });
+    const previous = rideRef.current;
+    const candidate = previous ? { ...previous, ...row } : row;
+    if (!shouldApplyRide(previous, candidate)) return;
+    rideRef.current = candidate;
+    setRide(candidate);
   }, []);
 
   // ---- Ride row (status + participants) with realtime status updates ----
@@ -130,6 +136,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
             { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
             payload => {
               if (!active) return;
+              lastRealtimeAtRef.current = Date.now();
               logRealtimePayload(label, payload);
               const row = payload.new as Partial<RideRow>;
               if (!row?.id) return;

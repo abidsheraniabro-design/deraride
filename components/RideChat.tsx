@@ -33,7 +33,7 @@ import { RealtimeDebugLine } from './RealtimeDebugLine';
 import { RideContactCard } from './RideContactCard';
 import { RideLiveMiniMap } from './RideLiveMiniMap';
 import { VoiceBubble } from './VoiceBubble';
-import { useRealtimeDebug } from '@/hooks/useRealtimeDebug';
+import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
 import { useTheme } from '@/lib/theme';
 import { withRetry } from '@/lib/network';
 import {
@@ -156,13 +156,7 @@ export function RideChat({
   const stopRecordingRef = useRef<(mode: 'send' | 'cancel') => Promise<void>>(async () => {});
   const sendFallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRealtimeAtRef = useRef(0);
-  const {
-    status: realtimeStatus,
-    setStatus: setRealtimeStatus,
-    lastEventAt,
-    lastEventType,
-    markEvent,
-  } = useRealtimeDebug();
+  const { setStatus: setRealtimeStatus, markEvent } = useRealtimeDebugActions('chat');
 
   const listRef = useRef<FlatList<Message>>(null);
   // Only follow new messages when the reader is already at the bottom, so
@@ -548,12 +542,7 @@ export function RideChat({
           keyboard resizing continue to use the remaining height. */}
       <RideContactCard rideId={rideId} />
       <RideLiveMiniMap rideId={rideId} />
-      <RealtimeDebugLine
-        label="chat"
-        status={realtimeStatus}
-        lastEventAt={lastEventAt}
-        lastEventType={lastEventType}
-      />
+      <RealtimeDebugLine label="chat" />
 
       {/* The header above lives inside this screen root, so the KAV frame
           already starts at the top of the window. Passing the header height

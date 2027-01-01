@@ -10,6 +10,11 @@ import {
   setDriverLive,
   type RealtimeChannelStatus,
 } from './realtime';
+import {
+  coordsDifferEnough,
+  isNewerTimestamp,
+  parseTimestamp,
+} from './rideSync';
 import { supabase } from './supabase';
 
 export type RideRole = 'customer' | 'driver';
@@ -44,6 +49,9 @@ type Manager = {
   liveLoaded: boolean;
   lastDbWrite: number;
   dbDisabled: boolean;
+  lastDriverBroadcastTs: number | null;
+  lastCustomerBroadcastTs: number | null;
+  lastDriverLiveUpdatedAt: number | null;
   fallbackTimer: ReturnType<typeof setInterval> | null;
   heartbeatTimer: ReturnType<typeof setInterval> | null;
 };
@@ -64,6 +72,14 @@ function emit(manager: Manager) {
 
 function patch(manager: Manager, next: Partial<RideLiveState>) {
   if (manager.closed) return;
+  let changed = false;
+  for (const key of Object.keys(next) as Array<keyof RideLiveState>) {
+    if (manager.state[key] !== next[key]) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return;
   manager.state = { ...manager.state, ...next };
   emit(manager);
 }
@@ -96,14 +112,22 @@ function loadDriverLiveRow(manager: Manager) {
         devLog('[ride-live] drivers_live fetch failed', error.message);
         return;
       }
-      const coords = coordsFromRow(data as { lat?: number; lng?: number } | null);
-      if (!coords) return;
-      const current = manager.state.driver;
+      const row = data as {
+        lat?: number | null;
+        lng?: number | null;
+        updated_at?: string | null;
+      } | null;
+      const updatedMs = parseTimestamp(row?.updated_at);
       if (
-        !current ||
-        Math.abs(current.latitude - coords.latitude) > 0.00005 ||
-        Math.abs(current.longitude - coords.longitude) > 0.00005
+        updatedMs !== null &&
+        !isNewerTimestamp(manager.lastDriverLiveUpdatedAt, updatedMs)
       ) {
+        return;
+      }
+      if (updatedMs !== null) manager.lastDriverLiveUpdatedAt = updatedMs;
+      const coords = coordsFromRow(row);
+      if (!coords) return;
+      if (coordsDifferEnough(manager.state.driver, coords)) {
         patch(manager, { driver: coords });
       }
     } catch (error) {
@@ -128,20 +152,26 @@ function startLocationFallback(manager: Manager) {
         try {
           const { data, error } = await supabase
             .from('drivers_live')
-            .select('lat,lng')
+            .select('lat,lng,updated_at')
             .eq('driver_id', driverId)
             .maybeSingle();
           if (manager.closed || manager.driverId !== driverId || error) return;
-          const coords = coordsFromRow(data as { lat?: number; lng?: number } | null);
-          if (coords) {
-            const current = manager.state.driver;
-            if (
-              !current ||
-              Math.abs(current.latitude - coords.latitude) > 0.00005 ||
-              Math.abs(current.longitude - coords.longitude) > 0.00005
-            ) {
-              patch(manager, { driver: coords });
-            }
+          const row = data as {
+            lat?: number | null;
+            lng?: number | null;
+            updated_at?: string | null;
+          } | null;
+          const updatedMs = parseTimestamp(row?.updated_at);
+          if (
+            updatedMs !== null &&
+            !isNewerTimestamp(manager.lastDriverLiveUpdatedAt, updatedMs)
+          ) {
+            return;
+          }
+          if (updatedMs !== null) manager.lastDriverLiveUpdatedAt = updatedMs;
+          const coords = coordsFromRow(row);
+          if (coords && coordsDifferEnough(manager.state.driver, coords)) {
+            patch(manager, { driver: coords });
           }
         } catch (error) {
           devLog('[ride-live] driver poll failed', errorText(error));
@@ -160,15 +190,8 @@ function startLocationFallback(manager: Manager) {
           if (manager.closed || error) return;
           const row = data as { customer_lat?: number | null; customer_lng?: number | null } | null;
           const coords = coordsFromRow({ lat: row?.customer_lat, lng: row?.customer_lng });
-          if (coords) {
-            const current = manager.state.customer;
-            if (
-              !current ||
-              Math.abs(current.latitude - coords.latitude) > 0.00005 ||
-              Math.abs(current.longitude - coords.longitude) > 0.00005
-            ) {
-              patch(manager, { customer: coords });
-            }
+          if (coords && coordsDifferEnough(manager.state.customer, coords)) {
+            patch(manager, { customer: coords });
           }
         } catch (error) {
           devLog('[ride-live] customer poll failed', errorText(error));
@@ -185,7 +208,9 @@ function startSharing(manager: Manager) {
     if (manager.closed) return;
     const channel = manager.channel;
     if (manager.role === 'driver') {
-      patch(manager, { driver: coords, error: null });
+      if (coordsDifferEnough(manager.state.driver, coords) || manager.state.error) {
+        patch(manager, { driver: coords, error: null });
+      }
       try {
         await setDriverLive(manager.userId, coords, true);
         if (channel && manager.subscribed) {
@@ -200,7 +225,9 @@ function startSharing(manager: Manager) {
       }
       return;
     }
-    patch(manager, { customer: coords, error: null });
+    if (coordsDifferEnough(manager.state.customer, coords) || manager.state.error) {
+      patch(manager, { customer: coords, error: null });
+    }
     try {
       if (channel && manager.subscribed) {
         await channel.send({
@@ -303,10 +330,17 @@ async function connectManagerInner(manager: Manager) {
       ({ payload }: { payload: Record<string, unknown> }) => {
         devLog(`[realtime:${label}] broadcast location`, JSON.stringify(payload));
         if (manager.role !== 'customer') return;
+        const ts = Number(payload?.ts);
+        if (Number.isFinite(ts)) {
+          if (!isNewerTimestamp(manager.lastDriverBroadcastTs, ts)) return;
+          manager.lastDriverBroadcastTs = ts;
+        }
         const latitude = Number(payload?.lat);
         const longitude = Number(payload?.lng);
         if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
-        patch(manager, { driver: { latitude, longitude }, lastEventAt: Date.now() });
+        const coords = { latitude, longitude };
+        if (!coordsDifferEnough(manager.state.driver, coords)) return;
+        patch(manager, { driver: coords, lastEventAt: Date.now() });
       },
     )
     .on(
@@ -315,10 +349,17 @@ async function connectManagerInner(manager: Manager) {
       ({ payload }: { payload: Record<string, unknown> }) => {
         devLog(`[realtime:${label}] broadcast customer_location`, JSON.stringify(payload));
         if (manager.role !== 'driver') return;
+        const ts = Number(payload?.ts);
+        if (Number.isFinite(ts)) {
+          if (!isNewerTimestamp(manager.lastCustomerBroadcastTs, ts)) return;
+          manager.lastCustomerBroadcastTs = ts;
+        }
         const latitude = Number(payload?.lat);
         const longitude = Number(payload?.lng);
         if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
-        patch(manager, { customer: { latitude, longitude }, lastEventAt: Date.now() });
+        const coords = { latitude, longitude };
+        if (!coordsDifferEnough(manager.state.customer, coords)) return;
+        patch(manager, { customer: coords, lastEventAt: Date.now() });
       },
     );
 
@@ -330,16 +371,28 @@ async function connectManagerInner(manager: Manager) {
       { event: '*', schema: 'public', table: 'drivers_live', filter: `driver_id=eq.${manager.driverId}` },
       (payload: {
         eventType?: string;
-        new?: { lat?: number; lng?: number };
+        new?: { lat?: number; lng?: number; updated_at?: string | null };
         old?: Record<string, unknown>;
       }) => {
         logRealtimePayload(`${label}:drivers_live`, payload);
         if (payload.eventType === 'DELETE') {
-          patch(manager, { driver: null, lastEventAt: Date.now() });
+          if (manager.state.driver) {
+            patch(manager, { driver: null, lastEventAt: Date.now() });
+          }
           return;
         }
+        const updatedMs = parseTimestamp(payload.new?.updated_at);
+        if (
+          updatedMs !== null &&
+          !isNewerTimestamp(manager.lastDriverLiveUpdatedAt, updatedMs)
+        ) {
+          return;
+        }
+        if (updatedMs !== null) manager.lastDriverLiveUpdatedAt = updatedMs;
         const coords = coordsFromRow(payload.new);
-        if (coords) patch(manager, { driver: coords, lastEventAt: Date.now() });
+        if (coords && coordsDifferEnough(manager.state.driver, coords)) {
+          patch(manager, { driver: coords, lastEventAt: Date.now() });
+        }
       },
     );
     loadDriverLiveRow(manager);
@@ -380,6 +433,9 @@ function createManager(
     liveLoaded: false,
     lastDbWrite: 0,
     dbDisabled: false,
+    lastDriverBroadcastTs: null,
+    lastCustomerBroadcastTs: null,
+    lastDriverLiveUpdatedAt: null,
     fallbackTimer: null,
     heartbeatTimer: null,
   };
