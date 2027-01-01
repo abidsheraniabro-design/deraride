@@ -69,12 +69,16 @@ function RideStartOtpModalBase({
     onStarted(result.ride);
   }
 
+  const handleClose = () => {
+    if (!submitting) onClose();
+  };
+
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
       statusBarTranslucent
     >
       <KeyboardAvoidingView
@@ -83,7 +87,7 @@ function RideStartOtpModalBase({
       >
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={onClose}
+          onPress={handleClose}
           accessibilityRole="button"
           accessibilityLabel="Close start OTP dialog"
         />
@@ -107,7 +111,8 @@ function RideStartOtpModalBase({
               </Text>
             </View>
             <Pressable
-              onPress={onClose}
+              disabled={submitting}
+              onPress={handleClose}
               hitSlop={10}
               accessibilityRole="button"
               accessibilityLabel="Close start OTP dialog"
@@ -143,10 +148,11 @@ function RideStartOtpModalBase({
 
           <View style={styles.actions}>
             <Pressable
-              onPress={onClose}
+              disabled={submitting}
+              onPress={handleClose}
               accessibilityRole="button"
               accessibilityLabel="Cancel start ride"
-              style={styles.cancelBtn}
+              style={[styles.cancelBtn, submitting && styles.disabled]}
             >
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
