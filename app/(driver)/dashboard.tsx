@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { BottomTabBar, useAboveTabBarOffset } from '@/components/BottomTabBar';
@@ -240,7 +240,8 @@ export default function Dashboard() {
     [clearIncoming, user],
   );
 
-  useEffect(() => {
+  useFocusEffect(
+    useCallback(() => {
     if (!user) return;
     let mounted = true;
     let channel: RealtimeChannel | null = null;
@@ -404,15 +405,16 @@ export default function Dashboard() {
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [
-    user,
-    applyPendingRide,
-    removePendingRide,
-    clearIncoming,
-    setIncoming,
-    markEvent,
-    setRealtimeStatus,
-  ]);
+    }, [
+      user,
+      applyPendingRide,
+      removePendingRide,
+      clearIncoming,
+      setIncoming,
+      markEvent,
+      setRealtimeStatus,
+    ]),
+  );
 
   // Snoozed Hide/Skip requests automatically become eligible to re-alert
   // after 3 minutes if they are still pending, without leaving the list.

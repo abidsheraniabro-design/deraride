@@ -15,7 +15,7 @@ import {
   findNodeHandle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { MapView } from '@/components/MapView';
@@ -24,6 +24,7 @@ import { RideContactCard } from '@/components/RideContactCard';
 import { RideSafetyActions } from '@/components/RideSafetyActions';
 import { RideStartOtpModal } from '@/components/RideStartOtpModal';
 import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
+import { useFocusedState } from '@/hooks/useFocusedState';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
@@ -38,6 +39,7 @@ import {
   type RideDriverSummary,
 } from '@/lib/rideShare';
 import { routeBetween } from '@/lib/routing';
+import { useRegisterRideScreenMounted } from '@/lib/rideScreenPresence';
 import { shouldApplyRide } from '@/lib/rideSync';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
@@ -83,6 +85,8 @@ export default function DriverRide() {
   const routeKey = useRef('');
   const mountedRef = useRef(true);
   const { setStatus: setRealtimeStatus, markEvent } = useRealtimeDebugActions('ride');
+  useRegisterRideScreenMounted();
+  const focused = useFocusedState();
   const scrollRef = useRef<ScrollView>(null);
   const fareInputRef = useRef<TextInput>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -105,7 +109,8 @@ export default function DriverRide() {
     }, 280);
   }
 
-  useEffect(() => {
+  useFocusEffect(
+    useCallback(() => {
     if (!id) return;
     let mounted = true;
     let channel: RealtimeChannel | null = null;
@@ -196,7 +201,8 @@ export default function DriverRide() {
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [id, markEvent, setRideState, setRealtimeStatus]);
+    }, [id, markEvent, setRideState, setRealtimeStatus]),
+  );
 
   const isActive = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
   const live = useRideLiveLocation({
@@ -204,7 +210,7 @@ export default function DriverRide() {
     role: 'driver',
     userId: user?.id,
     driverId: ride?.driver_id ?? null,
-    active: isActive,
+    active: focused && isActive,
   });
 
   useEffect(() => {

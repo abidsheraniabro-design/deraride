@@ -1,5 +1,6 @@
 import { devLog } from '@/lib/logger';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
   Image,
@@ -17,6 +18,7 @@ import { shouldApplyRide } from '@/lib/rideSync';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
+import { useFocusedState } from '@/hooks/useFocusedState';
 import { ImagePreviewModal } from './ImagePreviewModal';
 
 type RideRow = {
@@ -58,11 +60,26 @@ const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
  * name, phone (call + WhatsApp), approximate city and, when the other party is
  * the driver, the car photo, model/colour and number plate.
  */
-export function RideContactCard({ rideId }: { rideId: string }) {
+function ContactSkeleton({ styles }: { styles: ReturnType<typeof createStyles> }) {
+  return (
+    <View style={styles.skeletonCard} accessibilityLabel="Loading ride contact">
+      <View style={styles.skeletonAvatar} />
+      <View style={styles.skeletonInfo}>
+        <View style={styles.skeletonLine} />
+        <View style={styles.skeletonLineShort} />
+      </View>
+      <View style={styles.skeletonPill} />
+    </View>
+  );
+}
+
+export const RideContactCard = memo(function RideContactCard({ rideId }: { rideId: string }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore(s => s.session?.user);
+  const focused = useFocusedState();
   const [ride, setRide] = useState<RideRow | null>(null);
+  const [rideLoaded, setRideLoaded] = useState(false);
   const rideRef = useRef<RideRow | null>(null);
   const lastRealtimeAtRef = useRef(0);
   const [profile, setProfile] = useState<OtherProfile | null>(null);
@@ -73,6 +90,11 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   const [brokenAvatar, setBrokenAvatar] = useState('');
   const [brokenCarPhoto, setBrokenCarPhoto] = useState('');
   const [preview, setPreview] = useState<{ uri: string; title: string } | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [rideId]);
 
   const loadRide = useCallback(async () => {
     const startedAt = Date.now();
@@ -109,60 +131,66 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   }, []);
 
   // ---- Ride row (status + participants) with realtime status updates ----
-  useEffect(() => {
-    if (!rideId || !user) return;
-    let active = true;
-    let channel: RealtimeChannel | null = null;
-    const label = `ride-contact:${rideId}`;
+  // Pauses polling/channel while the screen is blurred (e.g. chat pushed on
+  // top) and resubscribes on focus.
+  useFocusEffect(
+    useCallback(() => {
+      if (!rideId || !user) return;
+      let active = true;
+      let channel: RealtimeChannel | null = null;
+      const label = `ride-contact:${rideId}`;
 
-    void loadRide().then(row => {
-      if (active) applyRide(row);
-    });
+      void loadRide().then(row => {
+        if (!active) return;
+        applyRide(row);
+        setRideLoaded(true);
+      });
 
-    // 5s fallback so the contact card still flips to the driver once assigned
-    // even if the Realtime channel cannot connect.
-    const poll = setInterval(() => {
-      if (active) void loadRide().then(row => (active ? applyRide(row) : undefined));
-    }, 5000);
+      // 5s fallback so the contact card still flips to the driver once assigned
+      // even if the Realtime channel cannot connect.
+      const poll = setInterval(() => {
+        if (active) void loadRide().then(row => (active ? applyRide(row) : undefined));
+      }, 5000);
 
-    void (async () => {
-      try {
-        const authed = await ensureRealtimeAuth(label);
-        if (!active || !authed) return;
-        const next = supabase
-          .channel(`ride-contact-ride-${rideId}`)
-          .on(
-            'postgres_changes',
-            { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
-            payload => {
-              if (!active) return;
-              lastRealtimeAtRef.current = Date.now();
-              logRealtimePayload(label, payload);
-              const row = payload.new as Partial<RideRow>;
-              if (!row?.id) return;
-              applyRide(row as RideRow);
-            },
+      void (async () => {
+        try {
+          const authed = await ensureRealtimeAuth(label);
+          if (!active || !authed) return;
+          const next = supabase
+            .channel(`ride-contact-ride-${rideId}`)
+            .on(
+              'postgres_changes',
+              { event: 'UPDATE', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
+              payload => {
+                if (!active) return;
+                lastRealtimeAtRef.current = Date.now();
+                logRealtimePayload(label, payload);
+                const row = payload.new as Partial<RideRow>;
+                if (!row?.id) return;
+                applyRide(row as RideRow);
+              },
+            );
+          if (!active) {
+            void supabase.removeChannel(next);
+            return;
+          }
+          channel = next;
+          observeChannel(next, label);
+        } catch (error) {
+          devLog(
+            '[ride-contact] realtime subscribe failed',
+            error instanceof Error ? error.message : String(error),
           );
-        if (!active) {
-          void supabase.removeChannel(next);
-          return;
         }
-        channel = next;
-        observeChannel(next, label);
-      } catch (error) {
-        devLog(
-          '[ride-contact] realtime subscribe failed',
-          error instanceof Error ? error.message : String(error),
-        );
-      }
-    })();
+      })();
 
-    return () => {
-      active = false;
-      clearInterval(poll);
-      if (channel) void supabase.removeChannel(channel);
-    };
-  }, [rideId, user, loadRide, applyRide]);
+      return () => {
+        active = false;
+        clearInterval(poll);
+        if (channel) void supabase.removeChannel(channel);
+      };
+    }, [rideId, user, loadRide, applyRide]),
+  );
 
   const otherId =
     ride && user ? (ride.customer_id === user.id ? ride.driver_id : ride.customer_id) : null;
@@ -239,7 +267,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
     role: viewerIsDriver ? 'driver' : 'customer',
     userId: user?.id,
     driverId: ride?.driver_id ?? null,
-    active: Boolean(ride && ACTIVE_STATUSES.includes(ride.status)),
+    active: Boolean(focused && ride && ACTIVE_STATUSES.includes(ride.status)),
   });
   const peerLive = otherIsDriver ? liveState.driver : liveState.customer;
 
@@ -280,7 +308,12 @@ export function RideContactCard({ rideId }: { rideId: string }) {
     };
   }, [active, otherId, rideId, targetCoords]);
 
-  if (!ride || !active || !otherId || !profileDone || !viewerIsParticipant) return null;
+  if (!ride) {
+    if (rideLoaded) return null;
+    return <ContactSkeleton styles={styles} />;
+  }
+  if (!active || !viewerIsParticipant) return null;
+  if (!otherId || !profileDone) return <ContactSkeleton styles={styles} />;
 
   const driverView = otherIsDriver;
   // Symmetrical card: customer sees the driver card; driver sees the customer
@@ -312,13 +345,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
   return (
     <>
       <View style={styles.card}>
-        <View style={styles.rolePill}>
-          <View style={styles.roleDot} />
-          <Text style={styles.rolePillText}>
-            {driverView ? 'YOUR DRIVER' : 'CUSTOMER'}
-          </Text>
-        </View>
-        <View style={styles.topRow}>
+        <View style={styles.headerRow}>
           <Pressable
             disabled={!avatarOk}
             onPress={() => setPreview({ uri: avatarUrl, title: displayName })}
@@ -338,47 +365,16 @@ export function RideContactCard({ rideId }: { rideId: string }) {
           </Pressable>
 
           <View style={styles.info}>
-            <Text numberOfLines={1} style={styles.name}>
-              {displayName}
-            </Text>
-
-            <View style={styles.metaRow}>
-              <Ionicons name="call-outline" size={13} color={colors.primary} />
-              {phone ? (
-                <>
-                  <Pressable
-                    onPress={() => void openExternalUrl(telUrl(phone), 'Call')}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Call ${displayName} at ${phone}`}
-                  >
-                    <Text numberOfLines={1} style={styles.phoneText}>
-                      {phone}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void openExternalUrl(whatsappUrl(phone), 'WhatsApp')}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel={`WhatsApp ${displayName}`}
-                    style={styles.waButton}
-                  >
-                    <Ionicons name="logo-whatsapp" size={13} color={colors.success} />
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void openExternalUrl(telUrl(phone), 'Call')}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Call ${displayName}`}
-                    style={styles.callButton}
-                  >
-                    <Ionicons name="call" size={12} color={colors.onPrimary} />
-                    <Text style={styles.callButtonText}>Call</Text>
-                  </Pressable>
-                </>
-              ) : (
-                <Text style={[styles.metaText, styles.muted]}>Not provided</Text>
-              )}
+            <View style={styles.nameRow}>
+              <Text numberOfLines={1} style={styles.name}>
+                {displayName}
+              </Text>
+              <View style={styles.rolePill}>
+                <View style={styles.roleDot} />
+                <Text style={styles.rolePillText}>
+                  {driverView ? 'DRIVER' : 'CUSTOMER'}
+                </Text>
+              </View>
             </View>
 
             <View style={styles.metaRow}>
@@ -391,41 +387,95 @@ export function RideContactCard({ rideId }: { rideId: string }) {
               </Text>
             </View>
           </View>
+
+          {phone ? (
+            <Pressable
+              onPress={() => void openExternalUrl(telUrl(phone), 'Call')}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={`Call ${displayName}`}
+              style={styles.callButton}
+            >
+              <Ionicons name="call" size={12} color={colors.onPrimary} />
+              <Text style={styles.callButtonText}>Call</Text>
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            onPress={() => setExpanded(value => !value)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={expanded ? 'Hide contact details' : 'Show contact details'}
+            accessibilityState={{ expanded }}
+            style={styles.expandButton}
+          >
+            <Ionicons
+              name={expanded ? 'chevron-up' : 'chevron-down'}
+              size={18}
+              color={colors.textMuted}
+            />
+          </Pressable>
         </View>
 
-        {otherIsDriver ? (
-          <View style={styles.carRow}>
-            <Pressable
-              disabled={!carPhotoOk}
-              onPress={() =>
-                setPreview({ uri: carPhotoUrl, title: `${displayName}'s car` })
-              }
-              accessibilityRole="imagebutton"
-              accessibilityLabel="View car photo"
-              style={styles.carThumbWrap}
-            >
-              {carPhotoOk ? (
-                <Image
-                  source={{ uri: carPhotoUrl }}
-                  style={styles.carThumb}
-                  onError={() => setBrokenCarPhoto(carPhotoUrl)}
-                />
+        {expanded ? (
+          <View style={styles.details}>
+            <View style={styles.metaRow}>
+              <Ionicons name="call-outline" size={13} color={colors.primary} />
+              {phone ? (
+                <>
+                  <Text numberOfLines={1} style={styles.phoneText}>
+                    {phone}
+                  </Text>
+                  <Pressable
+                    onPress={() => void openExternalUrl(whatsappUrl(phone), 'WhatsApp')}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`WhatsApp ${displayName}`}
+                    style={styles.waButton}
+                  >
+                    <Ionicons name="logo-whatsapp" size={13} color={colors.success} />
+                  </Pressable>
+                </>
               ) : (
-                <Ionicons name="car-sport-outline" size={24} color={colors.textMuted} />
+                <Text style={[styles.metaText, styles.muted]}>Phone not provided</Text>
               )}
-            </Pressable>
-
-            <View style={styles.carInfo}>
-              <Text numberOfLines={1} style={[styles.carTitle, !carTitle && styles.muted]}>
-                {carTitle || 'Vehicle details not provided'}
-              </Text>
-              <View style={styles.plateRow}>
-                <Text style={styles.plateLabel}>Plate</Text>
-                <Text numberOfLines={1} style={[styles.plate, !plate && styles.muted]}>
-                  {plate || 'Not provided'}
-                </Text>
-              </View>
             </View>
+
+            {otherIsDriver ? (
+              <View style={styles.carRow}>
+                <Pressable
+                  disabled={!carPhotoOk}
+                  onPress={() =>
+                    setPreview({ uri: carPhotoUrl, title: `${displayName}'s car` })
+                  }
+                  accessibilityRole="imagebutton"
+                  accessibilityLabel="View car photo"
+                  style={styles.carThumbWrap}
+                >
+                  {carPhotoOk ? (
+                    <Image
+                      source={{ uri: carPhotoUrl }}
+                      style={styles.carThumb}
+                      onError={() => setBrokenCarPhoto(carPhotoUrl)}
+                    />
+                  ) : (
+                    <Ionicons name="car-sport-outline" size={24} color={colors.textMuted} />
+                  )}
+                </Pressable>
+
+                <View style={styles.carInfo}>
+                  <Text numberOfLines={1} style={[styles.carTitle, !carTitle && styles.muted]}>
+                    {carTitle || 'Vehicle details not provided'}
+                  </Text>
+                  <View style={styles.plateRow}>
+                    <Text style={styles.plateLabel}>Plate</Text>
+                    <Text numberOfLines={1} style={[styles.plate, !plate && styles.muted]}>
+                      {plate || 'Not provided'}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -438,7 +488,7 @@ export function RideContactCard({ rideId }: { rideId: string }) {
       />
     </>
   );
-}
+});
 
 const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
   StyleSheet.create({
@@ -459,8 +509,72 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       shadowOffset: { width: 0, height: 5 },
       elevation: 4,
     },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    nameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    expandButton: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    details: {
+      gap: 7,
+      paddingTop: 8,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: c.border,
+    },
+    skeletonCard: {
+      marginHorizontal: 12,
+      marginTop: 8,
+      marginBottom: 4,
+      height: 66,
+      backgroundColor: c.card,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: c.border,
+      paddingHorizontal: 13,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    skeletonAvatar: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      backgroundColor: c.primarySoft,
+    },
+    skeletonInfo: {
+      flex: 1,
+      gap: 6,
+    },
+    skeletonLine: {
+      height: 11,
+      width: '58%',
+      borderRadius: 6,
+      backgroundColor: c.primarySoft,
+    },
+    skeletonLineShort: {
+      height: 9,
+      width: '40%',
+      borderRadius: 5,
+      backgroundColor: c.surface,
+    },
+    skeletonPill: {
+      width: 52,
+      height: 24,
+      borderRadius: 12,
+      backgroundColor: c.primarySoft,
+    },
     rolePill: {
-      alignSelf: 'flex-start',
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
@@ -518,6 +632,7 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       minWidth: 0,
     },
     name: {
+      flexShrink: 1,
       color: c.text,
       fontSize: 15.5,
       fontWeight: '800',

@@ -34,6 +34,7 @@ import { RideContactCard } from './RideContactCard';
 import { RideLiveMiniMap } from './RideLiveMiniMap';
 import { VoiceBubble } from './VoiceBubble';
 import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
+import { useIsRideScreenMounted } from '@/lib/rideScreenPresence';
 import { useTheme } from '@/lib/theme';
 import { withRetry } from '@/lib/network';
 import {
@@ -136,6 +137,7 @@ export function RideChat({
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const user = useAuthStore(s => s.session?.user);
+  const rideScreenMounted = useIsRideScreenMounted();
   const quickReplies = QUICK_REPLIES[role];
 
   const [messages, setMessages] = useState<Message[]>([]);
@@ -540,7 +542,7 @@ export function RideChat({
       {/* Contact header for the other party (avatar, phone, city, car details).
           Only rendered while the ride is active; sits above the KAV so chat and
           keyboard resizing continue to use the remaining height. */}
-      <RideContactCard rideId={rideId} />
+      {rideScreenMounted ? null : <RideContactCard rideId={rideId} />}
       <RideLiveMiniMap rideId={rideId} />
       <RealtimeDebugLine label="chat" />
 

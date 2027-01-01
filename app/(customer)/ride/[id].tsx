@@ -20,6 +20,7 @@ import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideContactCard } from '@/components/RideContactCard';
 import { RideSafetyActions } from '@/components/RideSafetyActions';
 import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
+import { useFocusedState } from '@/hooks/useFocusedState';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
@@ -38,6 +39,7 @@ import {
   type RideDriverSummary,
 } from '@/lib/rideShare';
 import { routeBetween } from '@/lib/routing';
+import { useRegisterRideScreenMounted } from '@/lib/rideScreenPresence';
 import { shouldApplyRide } from '@/lib/rideSync';
 import { supabase } from '@/lib/supabase';
 import type { Ride } from '@/store/rideStore';
@@ -83,6 +85,8 @@ export default function CustomerRide() {
   const mountedRef = useRef(true);
   const cancellingRef = useRef(false);
   const { setStatus: setRealtimeStatus, markEvent } = useRealtimeDebugActions('ride');
+  useRegisterRideScreenMounted();
+  const focused = useFocusedState();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -93,7 +97,8 @@ export default function CustomerRide() {
 
   // Polling + Realtime stay alive together. searchAttempt re-runs this effect
   // when the customer taps Retry after the 15s searching safety timeout.
-  useEffect(() => {
+  useFocusEffect(
+    useCallback(() => {
     if (!id) return;
     let mounted = true;
     let channel: RealtimeChannel | null = null;
@@ -195,7 +200,8 @@ export default function CustomerRide() {
       clearInterval(poll);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [id, markEvent, setRideState, setRealtimeStatus, searchAttempt]);
+    }, [id, markEvent, setRideState, setRealtimeStatus, searchAttempt]),
+  );
 
   useEffect(() => {
     if (!ride?.driver_id) {
@@ -258,7 +264,7 @@ export default function CustomerRide() {
     role: 'customer',
     userId: user?.id,
     driverId: ride?.driver_id ?? null,
-    active: isActive,
+    active: focused && isActive,
   });
 
   useEffect(() => {
@@ -583,7 +589,7 @@ export default function CustomerRide() {
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 34 }]}
         showsVerticalScrollIndicator={false}
       >
         {ride.status === 'pending' && searchTimedOut ? (
