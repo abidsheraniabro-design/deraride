@@ -119,10 +119,14 @@ export function RideLiveMiniMap({ rideId }: { rideId: string }) {
       : role === 'driver' && live.customer && live.driver
         ? haversineKm(live.driver, live.customer)
         : null;
+  const etaMinutes =
+    distance !== null ? Math.max(1, Math.round(distance / 0.45)) : null;
   const statusText =
     role === 'customer'
       ? live.driver
-        ? `Driver ${distance !== null ? `${distance.toFixed(1)} km` : 'live'} · sharing your location`
+        ? `Driver ${distance !== null ? `${distance.toFixed(1)} km` : 'live'}${
+            etaMinutes !== null ? ` · ~${etaMinutes} min to pickup` : ''
+          }`
         : 'Waiting for driver live location…'
       : live.customer
         ? `Customer live${distance !== null ? ` · ${distance.toFixed(1)} km away` : ''}`

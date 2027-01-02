@@ -9,10 +9,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { BottomTabBar, useAboveTabBarOffset } from '@/components/BottomTabBar';
 import { DriverOnlinePanel } from '@/components/DriverOnlinePanel';
-import { DriverRequestPopup } from '@/components/DriverRequestPopup';
 import { DriverScoreBadge } from '@/components/DriverScoreBadge';
 import { DriverEarningsSummary } from '@/components/DriverEarningsSummary';
 import { FloatingCarMenu } from '@/components/FloatingCarMenu';
+import { RequestBubbleLayer } from '@/components/RequestBubbleLayer';
 import { NeonRing } from '@/components/NeonRing';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { RideStartOtpModal } from '@/components/RideStartOtpModal';
@@ -22,6 +22,8 @@ import { useDriverActiveRide } from '@/hooks/useDriverActiveRide';
 import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
 import { placeText } from '@/lib/contact';
 import { cancelRide, releaseRide } from '@/lib/rideActions';
+import { isDriverEligibleForRide } from '@/lib/rideBidding';
+import { cleanupRideOffers, ensureRideOffer } from '@/lib/rideOffers';
 import { notifyRideCancelled } from '@/lib/rideSession';
 import { supabase } from '@/lib/supabase';
 import { getCurrentLocation, watchLocation, type Coordinates } from '@/lib/location';
@@ -123,13 +125,11 @@ export default function Dashboard() {
   const [busy, setBusy] = useState(false);
   const [rides, setRides] = useState<Ride[]>([]);
   const [incoming, setIncomingState] = useState<Ride | null>(null);
-  const [accepting, setAccepting] = useState(false);
   const [driverCoords, setDriverCoords] = useState<Coordinates | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [otpRide, setOtpRide] = useState<Ride | null>(null);
   const [updatingRide, setUpdatingRide] = useState(false);
   const [cancellingRide, setCancellingRide] = useState(false);
-  const [savingFare, setSavingFare] = useState(false);
   const [skippedIds, setSkippedIds] = useState<Set<string>>(() => new Set());
   const [alertRideId, setAlertRideId] = useState<string | null>(null);
   const requestSoundEnabled = useSoundStore(s => s.rideRequestSound);
@@ -145,6 +145,7 @@ export default function Dashboard() {
   // stays in the pending list with a "Skipped" badge and can still be accepted.
   const snoozedUntilRef = useRef<Map<string, number>>(new Map());
   const latestCoordsRef = useRef<Coordinates | null>(null);
+  const openingOfferRef = useRef<string | null>(null);
 
   const setIncoming = useCallback((ride: Ride | null) => {
     incomingRef.current = ride;
@@ -186,14 +187,19 @@ export default function Dashboard() {
         return next;
       });
 
+      const eligible = isDriverEligibleForRide(latestCoordsRef.current, ride);
       const isSnoozed = (snoozedUntilRef.current.get(ride.id) ?? 0) > Date.now();
       const shown = incomingRef.current;
+      if (shown && !isDriverEligibleForRide(latestCoordsRef.current, shown)) {
+        clearIncoming();
+      }
+      if (!eligible) return;
       if (shown?.id === ride.id) {
         setIncoming(ride);
         return;
       }
       if (shown && shown.customer_id === ride.customer_id) {
-        // The popup's ride was replaced by a newer pending ride for the same customer.
+        // The alert's ride was replaced by a newer pending ride for the same customer.
         if (rideTime(ride) >= rideTime(shown)) {
           if (isSnoozed) return;
           seenRideIds.current.add(ride.id);
@@ -210,7 +216,7 @@ export default function Dashboard() {
         setAlertRideId(ride.id);
       }
     },
-    [setIncoming],
+    [clearIncoming, setIncoming],
   );
 
   const removePendingRide = useCallback(
@@ -274,7 +280,17 @@ export default function Dashboard() {
       if (!mounted) return;
       if (profileError) Alert.alert('Driver profile unavailable', profileError.message);
       if (ridesError) Alert.alert('Requests unavailable', ridesError.message);
-      setOnline(Boolean(profile?.is_online));
+      const isOnline = Boolean(profile?.is_online);
+      setOnline(isOnline);
+      if (isOnline && !latestCoordsRef.current) {
+        try {
+          const coords = await getCurrentLocation();
+          latestCoordsRef.current = coords;
+          if (mounted) setDriverCoords(coords);
+        } catch {
+          // watchLocation below will retry and report permission errors.
+        }
+      }
 
       const now = Date.now();
       snoozedUntilRef.current = new Map(
@@ -287,9 +303,14 @@ export default function Dashboard() {
       latestByCustomer.current = new Map(latest.map(ride => [ride.customer_id, ride]));
       ridesRef.current = latest;
       setRides(latest);
-      // Existing requests are shown in the list/panel; only requests arriving
-      // after this initial load auto-open the popup and ring the alert.
-      for (const ride of latest) seenRideIds.current.add(ride.id);
+      // Existing eligible requests are shown as bubbles/list; only requests
+      // arriving after this initial load ring the new-request alert.
+      for (const ride of latest) {
+        if (isDriverEligibleForRide(latestCoordsRef.current, ride)) {
+          seenRideIds.current.add(ride.id);
+        }
+      }
+      void cleanupRideOffers();
       setLoading(false);
     };
     void loadInitial();
@@ -390,6 +411,7 @@ export default function Dashboard() {
           const current = incomingRef.current;
           const candidate = fresh.find(
             ride =>
+              isDriverEligibleForRide(latestCoordsRef.current, ride) &&
               !seenRideIds.current.has(ride.id) &&
               !((snoozedUntilRef.current.get(ride.id) ?? 0) > now),
           );
@@ -563,29 +585,31 @@ export default function Dashboard() {
     }
   }
 
-  async function acceptRide(ride: Ride) {
-    if (!user || accepting) return;
-    setAccepting(true);
-    const { data, error } = await supabase.from('rides')
-      .update({ driver_id: user.id, status: 'accepted', accepted_at: new Date().toISOString() })
-      .eq('id', ride.id).eq('status', 'pending').is('driver_id', null).select('id').maybeSingle();
-    setAccepting(false);
-    if (error) { Alert.alert('Could not accept ride', error.message); return; }
-    clearIncoming();
-    setPanelOpen(false);
-    removePendingRide(ride.id);
-    if (!data) {
-      Alert.alert('Request no longer available', 'Another driver may have accepted it.');
-      return;
+  async function openOfferChat(ride: Ride) {
+    if (openingOfferRef.current) return;
+    openingOfferRef.current = ride.id;
+    try {
+      const result = await ensureRideOffer(ride.id);
+      if (result.error || !result.data) {
+        Alert.alert('Could not open deal chat', result.error || 'This ride request is no longer available.');
+        return;
+      }
+      clearIncoming();
+      setPanelOpen(false);
+      router.push(`/(driver)/offer/${result.data.id}`);
+    } finally {
+      openingOfferRef.current = null;
     }
-    void refreshActiveRide();
-    router.push(`/(driver)/ride/${ride.id}`);
   }
 
   function chatRide(ride: Ride) {
-    clearIncoming();
-    setPanelOpen(false);
-    router.push(`/(driver)/ride/${ride.id}/chat`);
+    if (user && ride.driver_id === user.id) {
+      clearIncoming();
+      setPanelOpen(false);
+      router.push(`/(driver)/ride/${ride.id}/chat`);
+      return;
+    }
+    void openOfferChat(ride);
   }
 
   async function advanceActiveRide(ride: Ride) {
@@ -651,24 +675,10 @@ export default function Dashboard() {
     Alert.alert('Ride released', 'The request is back in the pending pool for other drivers.');
   }
 
-  async function saveActiveFare(ride: Ride, value: number) {
-    if (!user || savingFare) return;
-    setSavingFare(true);
-    const { data, error } = await supabase
-      .from('rides')
-      .update({ agreed_fare: value })
-      .eq('id', ride.id)
-      .eq('driver_id', user.id)
-      .select('*')
-      .maybeSingle();
-    setSavingFare(false);
-    if (error) {
-      Alert.alert('Could not save agreed fare', error.message);
-      return;
-    }
-    if (data) setActiveRide(data as Ride);
-    Alert.alert('Agreed fare saved', `PKR ${value.toFixed(0)} is visible to the customer.`);
-  }
+  const visibleRides = useMemo(
+    () => rides.filter(ride => isDriverEligibleForRide(driverCoords, ride)),
+    [driverCoords, rides],
+  );
 
   const activeStatusLabel = activeRide
     ? ({ accepted: 'Heading to pickup', arrived: 'At pickup', in_progress: 'In progress' }[
@@ -677,12 +687,12 @@ export default function Dashboard() {
     : '';
   const bubbleTitle = activeRide
     ? `Active Ride · ${activeStatusLabel}`
-    : rides.length > 0
-      ? `Pending Requests: ${rides.length}`
+    : visibleRides.length > 0
+      ? `Pending Requests: ${visibleRides.length}`
       : 'Searching for requests…';
   const bubbleSubtitle = activeRide
     ? 'Tap for ride actions, fare and requests'
-    : rides.length > 0
+    : visibleRides.length > 0
       ? 'Tap to review nearby pending requests'
       : online
         ? 'Waiting for nearby ride requests'
@@ -755,7 +765,7 @@ export default function Dashboard() {
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Incoming ride requests</Text>
         <View style={styles.countChip}>
-          <Text style={styles.countChipText}>{rides.length}</Text>
+          <Text style={styles.countChipText}>{visibleRides.length}</Text>
         </View>
       </View>
       {loading ? (
@@ -769,7 +779,7 @@ export default function Dashboard() {
             </SkeletonCard>
           ))}
         </View>
-      ) : rides.length === 0 ? <Text style={styles.emptyText}>No pending requests right now.</Text> : rides.map(ride => {
+      ) : visibleRides.length === 0 ? <Text style={styles.emptyText}>No pending requests within 30 km right now.</Text> : visibleRides.map(ride => {
         return <View key={ride.id} style={styles.requestCard}>
           <View style={styles.requestTopRow}>
             <View style={styles.routeDotPickup} />
@@ -788,7 +798,7 @@ export default function Dashboard() {
               <Ionicons name="chatbubble-ellipses-outline" size={12} color={colors.primary} />
               <Text style={styles.metaChipText}>
                 {ride.distance_km !== null && ride.distance_km !== undefined ? `${Number(ride.distance_km).toFixed(1)} km · ` : ''}
-                Fare: Negotiable in chat
+                Fare not locked · agree in chat
               </Text>
             </View>
           </View>
@@ -800,8 +810,8 @@ export default function Dashboard() {
               </View>
             </View>
           ) : null}
-          <Pressable onPress={() => { setIncoming(ride); setAlertRideId(null); }} accessibilityRole="button" accessibilityLabel="View request" style={styles.viewRequestBtn}>
-            <Text style={styles.viewRequestText}>View request</Text>
+          <Pressable onPress={() => void openOfferChat(ride)} accessibilityRole="button" accessibilityLabel="Open deal chat for request" style={styles.viewRequestBtn}>
+            <Text style={styles.viewRequestText}>Open chat / deal</Text>
           </Pressable>
         </View>;
       })}
@@ -820,7 +830,7 @@ export default function Dashboard() {
           );
         }}
       >
-        {rides.length > 0 ? (
+        {visibleRides.length > 0 ? (
           <NeonRing
             width={Math.max(0, bubbleBox.width) + 8}
             height={Math.max(0, bubbleBox.height) + 8}
@@ -837,7 +847,7 @@ export default function Dashboard() {
             styles.bubble,
             activeRide
               ? { backgroundColor: colors.primary, borderColor: colors.accent }
-              : rides.length > 0
+              : visibleRides.length > 0
                 ? { backgroundColor: colors.accent, borderColor: colors.primary }
                 : { backgroundColor: colors.card, borderColor: colors.primary },
             pressed && styles.pressed,
@@ -849,7 +859,7 @@ export default function Dashboard() {
               {
                 backgroundColor: activeRide
                   ? colors.onPrimary
-                  : rides.length > 0
+                  : visibleRides.length > 0
                     ? colors.onAccent
                     : colors.primary,
                 shadowColor: activeRide ? colors.onPrimary : colors.accent,
@@ -864,7 +874,7 @@ export default function Dashboard() {
                 {
                   color: activeRide
                     ? colors.onPrimary
-                    : rides.length > 0
+                    : visibleRides.length > 0
                       ? colors.onAccent
                       : colors.text,
                 },
@@ -879,7 +889,7 @@ export default function Dashboard() {
                 {
                   color: activeRide
                     ? colors.onPrimary
-                    : rides.length > 0
+                    : visibleRides.length > 0
                       ? colors.onAccent
                       : colors.textMuted,
                 },
@@ -894,7 +904,7 @@ export default function Dashboard() {
               {
                 backgroundColor: activeRide
                   ? 'rgba(255,255,255,0.22)'
-                  : rides.length > 0
+                  : visibleRides.length > 0
                     ? 'rgba(4,47,46,0.16)'
                     : colors.primarySoft,
               },
@@ -906,7 +916,7 @@ export default function Dashboard() {
               color={
                 activeRide
                   ? colors.onPrimary
-                  : rides.length > 0
+                  : visibleRides.length > 0
                     ? colors.onAccent
                     : colors.primary
               }
@@ -920,15 +930,12 @@ export default function Dashboard() {
       visible={panelOpen}
       online={online}
       activeRide={activeRide}
-      pendingRides={rides}
+      pendingRides={visibleRides}
       skippedRideIds={skippedIds}
       driverCoords={driverCoords}
-      accepting={accepting}
       updating={updatingRide}
       cancelling={cancellingRide}
-      savingFare={savingFare}
       onClose={() => setPanelOpen(false)}
-      onAccept={ride => void acceptRide(ride)}
       onChat={chatRide}
       onHide={hideRide}
       onOpenRide={ride => {
@@ -938,7 +945,6 @@ export default function Dashboard() {
       onAdvance={ride => void advanceActiveRide(ride)}
       onCancel={ride => void cancelActiveRide(ride)}
       onRelease={ride => void releaseActiveRide(ride)}
-      onSaveFare={(ride, value) => void saveActiveFare(ride, value)}
     />
 
     <FloatingCarMenu role="driver" userId={user.id} />
@@ -950,15 +956,10 @@ export default function Dashboard() {
       onStarted={handleOtpStarted}
     />
 
-    <DriverRequestPopup
-      ride={incoming}
-      driverCoords={driverCoords}
-      online={online}
-      accepting={accepting}
-      onAccept={ride => void acceptRide(ride)}
-      onChat={chatRide}
-      onHide={hideRide}
-      onDismiss={clearIncoming}
+    <RequestBubbleLayer
+      rides={visibleRides}
+      userId={user.id}
+      onOpen={ride => void openOfferChat(ride)}
     />
 
     <BottomTabBar role="driver" active="home" />
