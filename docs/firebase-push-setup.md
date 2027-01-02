@@ -108,15 +108,19 @@ supabase functions deploy send-push --no-verify-jwt
 The function verifies `x-webhook-secret` or `?secret=` against `PUSH_WEBHOOK_SECRET`
 before doing anything, so it is safe to deploy with `--no-verify-jwt`.
 
-## 5. Create the Database Webhook on `public.rides`
+## 5. Create the Database Webhooks on `public.rides` and `public.ride_offers`
 
-Trigger the function on `INSERT` and `UPDATE` of `public.rides`.
+Trigger the function on `INSERT` and `UPDATE` of `public.rides` (new pending
+requests, accept/arrive/start/complete events) and on `INSERT` and `UPDATE` of
+`public.ride_offers` (fare proposals for the 60-second accept/reject/counter
+flow). Both webhooks can point at the same `send-push` URL and secret; the
+function routes payloads by `table`.
 
 ### Option A — Supabase Dashboard
 
 Database → Webhooks → **Create a new hook**:
 
-- Table: `public.rides`
+- Table: `public.rides` (repeat for `public.ride_offers`)
 - Events: `Insert` and `Update`
 - Type: `HTTP Request`
 - Method: `POST`
@@ -160,6 +164,12 @@ drop trigger if exists rides_push_webhook on public.rides;
 create trigger rides_push_webhook
 after insert or update on public.rides
 for each row execute function public.rides_push_webhook();
+
+-- Same function on ride_offers so fare proposals notify the other side.
+drop trigger if exists ride_offers_push_webhook on public.ride_offers;
+create trigger ride_offers_push_webhook
+after insert or update on public.ride_offers
+for each row execute function public.rides_push_webhook();
 ```
 
 ## 6. Verify end to end
@@ -169,8 +179,8 @@ for each row execute function public.rides_push_webhook();
 2. Confirm rows exist in Supabase `device_tokens` (`select user_id, platform, updated_at from public.device_tokens;`).
 3. Go online as the driver (so `drivers_live` has a recent position within range), book a ride
    from the customer, then background or close both apps.
-4. The driver should receive "New ride request nearby"; accepting, arriving, starting and
-   completing should each push to the customer. Tapping a notification opens the ride screen.
+4. The driver should receive "New ride request nearby" from an online position within 30 km; accepting, arriving, starting and
+   completing should each push to the customer. Tapping a notification opens the dashboard or ride screen. A fare deal proposal pushes "New fare offer: PKR …" to the other side and **Accepted** / **Rejected** / **Counter** actions expire in 60 seconds.
 5. Turning **Push notifications** off (or signing out) deletes that device's token from
    `device_tokens`; turning it back on re-registers and requests Android notification permission.
 

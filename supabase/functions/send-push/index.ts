@@ -24,14 +24,26 @@ type RideRecord = {
   pickup_city: string | null;
   drop_address: string | null;
   drop_city: string | null;
+  agreed_fare?: number | null;
+};
+
+type OfferRecord = {
+  id: string;
+  ride_id: string;
+  customer_id: string;
+  driver_id: string;
+  status: string;
+  proposed_by: string | null;
+  current_rate: number | null;
+  proposal_expires_at?: string | null;
 };
 
 type WebhookBody = {
   type?: string;
   table?: string;
   schema?: string;
-  record?: RideRecord;
-  old_record?: RideRecord;
+  record?: RideRecord | OfferRecord;
+  old_record?: RideRecord | OfferRecord;
 };
 
 type ServiceAccount = {
@@ -55,7 +67,7 @@ const FIREBASE_SERVICE_ACCOUNT_JSON =
   '';
 const PUSH_WEBHOOK_SECRET = Deno.env.get('PUSH_WEBHOOK_SECRET') || '';
 
-const NOTIFY_RADIUS_KM = 75;
+const NOTIFY_RADIUS_KM = 30;
 const FCM_CHANNEL_ID = 'ride-updates';
 
 const corsHeaders = {
@@ -261,11 +273,18 @@ async function onlineDriverTokensNear(ride: RideRecord): Promise<DeviceToken[]> 
 type PushMessage = {
   title: string;
   body: string;
-  rideId: string;
+  rideId?: string;
+  offerId?: string;
   role: 'customer' | 'driver';
-  target: 'ride' | 'chat';
+  target: 'ride' | 'chat' | 'offer' | 'requests';
   kind: string;
 };
+
+function formatPkr(value: number | string | null | undefined): string {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '';
+  return Number.isInteger(amount) ? String(amount) : amount.toFixed(2).replace(/\.?0+$/, '');
+}
 
 async function sendFcmToTokens(
   account: ServiceAccount,
@@ -285,7 +304,8 @@ async function sendFcmToTokens(
           token,
           notification: { title: message.title, body: message.body },
           data: {
-            rideId: String(message.rideId),
+            ...(message.rideId ? { rideId: String(message.rideId) } : {}),
+            ...(message.offerId ? { offerId: String(message.offerId) } : {}),
             role: message.role,
             target: message.target,
             kind: message.kind,
@@ -382,8 +402,9 @@ Deno.serve(async (request: Request) => {
   } catch {
     return jsonResponse({ error: 'Invalid JSON body.' }, 400);
   }
-  if (body.table !== 'rides' || !body.record?.id) {
-    return jsonResponse({ skipped: true, reason: 'Not a rides webhook payload.' });
+  const table = body.table;
+  if ((table !== 'rides' && table !== 'ride_offers') || !body.record?.id) {
+    return jsonResponse({ skipped: true, reason: 'Not a rides/ride_offers webhook payload.' });
   }
 
   let account: ServiceAccount;
@@ -393,66 +414,133 @@ Deno.serve(async (request: Request) => {
     return jsonResponse({ error: error instanceof Error ? error.message : 'Firebase config error' }, 500);
   }
 
-  const ride = body.record;
-  const oldRide = body.old_record;
   const messages: Array<{ tokens: DeviceToken[]; message: PushMessage }> = [];
 
-  if (body.type === 'INSERT' && ride.status === 'pending') {
-    const tokens = await onlineDriverTokensNear(ride);
-    if (tokens.length) {
-      const area = shortArea(ride.pickup_city, ride.pickup_address);
-      messages.push({
-        tokens,
-        message: {
-          title: 'New ride request nearby',
-          body: `Pickup: ${area}. Open Dera Ride to review and accept.`,
-          rideId: ride.id,
-          role: 'driver',
-          target: 'ride',
-          kind: 'new_ride',
-        },
-      });
+  if (table === 'ride_offers') {
+    const offer = body.record as OfferRecord;
+    const oldOffer = body.old_record as OfferRecord | undefined;
+    const rate = Number(offer.current_rate);
+    const unchangedProposal =
+      body.type === 'UPDATE' &&
+      oldOffer?.status === 'proposed' &&
+      oldOffer?.proposed_by === offer.proposed_by &&
+      Number(oldOffer?.current_rate) === rate;
+    if (
+      (body.type === 'INSERT' || body.type === 'UPDATE') &&
+      offer.status === 'proposed' &&
+      offer.proposed_by &&
+      Number.isFinite(rate) &&
+      rate > 0 &&
+      !unchangedProposal
+    ) {
+      const recipientId =
+        offer.proposed_by === offer.customer_id ? offer.driver_id : offer.customer_id;
+      const role: 'customer' | 'driver' =
+        recipientId === offer.customer_id ? 'customer' : 'driver';
+      if (recipientId) {
+        const tokens = await tokensForUser(recipientId);
+        if (tokens.length) {
+          messages.push({
+            tokens,
+            message: {
+              title: `New fare offer: PKR ${formatPkr(rate)}`,
+              body: 'Tap to accept, reject or counter within 60 seconds.',
+              rideId: offer.ride_id,
+              offerId: offer.id,
+              role,
+              target: 'offer',
+              kind: 'deal_offer',
+            },
+          });
+        }
+      }
     }
-  } else if (body.type === 'UPDATE' && oldRide && oldRide.status !== ride.status) {
-    let customerMessage: Omit<PushMessage, 'rideId' | 'role' | 'target'> | null = null;
-    if (ride.status === 'accepted') {
-      const name = await driverDisplayName(ride.driver_id);
-      customerMessage = {
-        title: 'Driver accepted your ride',
-        body: `${name} is heading to your pickup point. Track the ride in Dera Ride.`,
-        kind: 'accepted',
-      };
-    } else if (ride.status === 'arrived') {
-      customerMessage = {
-        title: 'Driver has arrived',
-        body: 'Your driver is at pickup. Share your 4-digit start OTP before starting the ride.',
-        kind: 'arrived',
-      };
-    } else if (ride.status === 'in_progress') {
-      customerMessage = {
-        title: 'Ride started',
-        body: 'Your ride has started. Track your trip in Dera Ride.',
-        kind: 'in_progress',
-      };
-    } else if (ride.status === 'completed') {
-      customerMessage = {
-        title: 'Ride completed',
-        body: 'Thanks for riding with Dera Ride. Please rate your driver.',
-        kind: 'completed',
-      };
-    }
-    if (customerMessage && ride.customer_id) {
-      const tokens = await tokensForUser(ride.customer_id);
+  } else {
+    const ride = body.record as RideRecord;
+    const oldRide = body.old_record as RideRecord | undefined;
+
+    if (body.type === 'INSERT' && ride.status === 'pending') {
+      const tokens = await onlineDriverTokensNear(ride);
       if (tokens.length) {
+        const area = shortArea(ride.pickup_city, ride.pickup_address);
         messages.push({
           tokens,
           message: {
-            ...customerMessage,
+            title: 'New ride request nearby',
+            body: `Pickup: ${area}. Open Dera Ride to chat and agree a fare.`,
             rideId: ride.id,
-            role: 'customer',
-            target: 'ride',
+            role: 'driver',
+            target: 'requests',
+            kind: 'new_ride',
           },
         });
+      }
+    } else if (body.type === 'UPDATE' && oldRide && oldRide.status !== ride.status) {
+      let customerMessage: Omit<PushMessage, 'rideId' | 'role' | 'target'> | null = null;
+      const fareNumber = Number(ride.agreed_fare);
+      const hasFare = ride.agreed_fare !== null && ride.agreed_fare !== undefined && Number.isFinite(fareNumber) && fareNumber > 0;
+      const fareText = hasFare ? formatPkr(fareNumber) : '';
+      if (ride.status === 'accepted') {
+        const name = await driverDisplayName(ride.driver_id);
+        customerMessage = hasFare
+          ? {
+              title: `Driver accepted PKR ${fareText}`,
+              body: 'Agreed fare locked. Contact and live location are unlocked in Dera Ride.',
+              kind: 'accepted',
+            }
+          : {
+              title: 'Driver accepted your ride',
+              body: `${name} is heading to your pickup point. Track the ride in Dera Ride.`,
+              kind: 'accepted',
+            };
+      } else if (ride.status === 'arrived') {
+        customerMessage = {
+          title: 'Driver has arrived',
+          body: 'Your driver is at pickup. Share your 4-digit start OTP before starting the ride.',
+          kind: 'arrived',
+        };
+      } else if (ride.status === 'in_progress') {
+        customerMessage = {
+          title: 'Ride started',
+          body: 'Your ride has started. Track your trip in Dera Ride.',
+          kind: 'in_progress',
+        };
+      } else if (ride.status === 'completed') {
+        customerMessage = {
+          title: 'Ride completed',
+          body: 'Thanks for riding with Dera Ride. Please rate your driver.',
+          kind: 'completed',
+        };
+      }
+      if (customerMessage && ride.customer_id) {
+        const tokens = await tokensForUser(ride.customer_id);
+        if (tokens.length) {
+          messages.push({
+            tokens,
+            message: {
+              ...customerMessage,
+              rideId: ride.id,
+              role: 'customer',
+              target: 'ride',
+            },
+          });
+        }
+      }
+      if (ride.status === 'accepted' && hasFare && ride.driver_id) {
+        const tokens = await tokensForUser(ride.driver_id);
+        if (tokens.length) {
+          messages.push({
+            tokens,
+            message: {
+              title: 'Booked! / Ride Confirmed',
+              body: `Agreed Fare: PKR ${fareText}`,
+              rideId: ride.id,
+              role: 'driver',
+              target: 'ride',
+              kind: 'accepted',
+            },
+          });
+        }
       }
     }
   }

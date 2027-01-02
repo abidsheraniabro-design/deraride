@@ -162,9 +162,17 @@ export async function setPushEnabledAndSync(
 export function routeFromPushData(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
   const record = data as Record<string, unknown>;
-  const rideId = typeof record.rideId === 'string' ? record.rideId.trim() : '';
   const role = record.role === 'driver' ? 'driver' : record.role === 'customer' ? 'customer' : '';
-  if (!rideId || !role) return null;
+  if (!role) return null;
+  const offerId = typeof record.offerId === 'string' ? record.offerId.trim() : '';
+  if (offerId) {
+    return role === 'driver' ? `/(driver)/offer/${offerId}` : `/(customer)/offer/${offerId}`;
+  }
+  if (role === 'driver' && record.target === 'requests') {
+    return '/(driver)/dashboard';
+  }
+  const rideId = typeof record.rideId === 'string' ? record.rideId.trim() : '';
+  if (!rideId) return null;
   const chat = record.target === 'chat';
   if (role === 'driver') {
     return chat ? `/(driver)/ride/${rideId}/chat` : `/(driver)/ride/${rideId}`;
