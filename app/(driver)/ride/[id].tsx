@@ -12,9 +12,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
-  findNodeHandle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -29,6 +27,7 @@ import { RideStartOtpModal } from '@/components/RideStartOtpModal';
 import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton';
 import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
 import { useFocusedState } from '@/hooks/useFocusedState';
+import { formatPkr } from '@/lib/rideBidding';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
@@ -80,8 +79,6 @@ export default function DriverRide() {
   }, []);
   const [updating, setUpdating] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [agreedFare, setAgreedFare] = useState('');
-  const [savingFare, setSavingFare] = useState(false);
   const [otpOpen, setOtpOpen] = useState(false);
   const [route, setRoute] = useState<Coordinates[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: number; minutes: number } | null>(null);
@@ -94,27 +91,13 @@ export default function DriverRide() {
   const { setStatus: setRealtimeStatus, markEvent } = useRealtimeDebugActions('ride');
   useRegisterRideScreenMounted();
   const focused = useFocusedState();
-  const scrollRef = useRef<ScrollView>(null);
-  const fareInputRef = useRef<TextInput>(null);
-  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (focusTimer.current) clearTimeout(focusTimer.current);
     };
   }, []);
-
-  function scrollFareInputAboveKeyboard() {
-    if (focusTimer.current) clearTimeout(focusTimer.current);
-    focusTimer.current = setTimeout(() => {
-      const node = findNodeHandle(fareInputRef.current);
-      if (node != null) {
-        scrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(node, 150, true);
-      }
-    }, 280);
-  }
 
   useFocusEffect(
     useCallback(() => {
@@ -256,14 +239,6 @@ export default function DriverRide() {
   );
 
   useEffect(() => {
-    setAgreedFare(
-      ride?.agreed_fare !== null && ride?.agreed_fare !== undefined
-        ? String(ride.agreed_fare)
-        : '',
-    );
-  }, [ride?.agreed_fare]);
-
-  useEffect(() => {
     if (!ride || !pickup || !live.driver) {
       routeKey.current = '';
       setRoute(previous => (previous.length === 0 ? previous : []));
@@ -319,41 +294,6 @@ export default function DriverRide() {
         'Could not open maps',
         `Open your maps app manually for ${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}.`,
       );
-    }
-  }
-
-  async function saveAgreedFare() {
-    if (!user || !ride || savingFare) return;
-    const value = Number(agreedFare.replace(/[^0-9.]/g, ''));
-    if (!Number.isFinite(value) || value <= 0) {
-      Alert.alert('Agreed fare', 'Enter the price you agreed with the customer in chat.');
-      return;
-    }
-    setSavingFare(true);
-    try {
-      const { data, error } = await supabase
-        .from('rides')
-        .update({ agreed_fare: value })
-        .eq('id', ride.id)
-        .eq('driver_id', user.id)
-        .select('*')
-        .maybeSingle();
-      if (!mountedRef.current) return;
-      if (error) {
-        Alert.alert('Could not save the agreed fare', error.message);
-        return;
-      }
-      if (data) setRideState(data as Ride);
-      Alert.alert('Agreed fare saved', `PKR ${value.toFixed(0)} is visible to the customer.`);
-    } catch (error) {
-      if (mountedRef.current) {
-        Alert.alert(
-          'Could not save the agreed fare',
-          error instanceof Error && error.message ? error.message : 'Please try again.',
-        );
-      }
-    } finally {
-      if (mountedRef.current) setSavingFare(false);
     }
   }
 
@@ -669,7 +609,6 @@ export default function DriverRide() {
         keyboardVerticalOffset={0}
       >
         <ScrollView
-          ref={scrollRef}
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 34 }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -758,41 +697,14 @@ export default function DriverRide() {
 
         <Text style={styles.fareText}>
           {ride.agreed_fare !== null && ride.agreed_fare !== undefined
-            ? `Agreed fare: PKR ${Number(ride.agreed_fare).toFixed(0)}`
-            : 'Fare: Negotiable in chat'}
+            ? `Agreed Fare: PKR ${formatPkr(ride.agreed_fare)}`
+            : 'Fare: to be agreed'}
         </Text>
         <Text style={styles.fareHint}>
-          Agree the price with the customer in chat, then record it here if you want a shared
-          receipt in the app. Booking never waits for a fare.
+          {ride.agreed_fare !== null && ride.agreed_fare !== undefined
+            ? 'This fare was locked when the deal was mutually accepted. Pickup and drop are shown above.'
+            : 'Agree the price with the customer through a deal request in chat.'}
         </Text>
-        {isActive || ride.status === 'completed' ? (
-          <View style={styles.agreeRow}>
-            <TextInput
-              ref={fareInputRef}
-              value={agreedFare}
-              onChangeText={setAgreedFare}
-              onFocus={scrollFareInputAboveKeyboard}
-              keyboardType="numeric"
-              placeholder="Agreed fare (PKR)"
-              placeholderTextColor={colors.textMuted}
-              style={styles.agreeInput}
-              accessibilityLabel="Agreed fare in Pakistani rupees"
-            />
-            <Pressable
-              disabled={savingFare}
-              onPress={() => void saveAgreedFare()}
-              accessibilityRole="button"
-              accessibilityLabel="Save agreed fare"
-              style={[styles.agreeBtn, savingFare && styles.disabled]}
-            >
-              {savingFare ? (
-                <ActivityIndicator color={colors.onPrimary} size="small" />
-              ) : (
-                <Text style={styles.agreeBtnText}>Save</Text>
-              )}
-            </Pressable>
-          </View>
-        ) : null}
 
         <Pressable
           onPress={() => router.push(`/(driver)/ride/${id}/chat`)}
@@ -801,7 +713,7 @@ export default function DriverRide() {
           style={styles.chatBtn}
         >
           <Ionicons name="chatbubbles-outline" size={18} color={colors.primary} />
-          <Text style={styles.chatBtnText}>Open chat / negotiate</Text>
+          <Text style={styles.chatBtnText}>Open ride chat (text &amp; voice)</Text>
         </Pressable>
 
         {NEXT_ACTION[ride.status] ? (
@@ -1034,34 +946,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       fontSize: 12,
       lineHeight: 17,
       marginTop: -6,
-    },
-    agreeRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-    },
-    agreeInput: {
-      flex: 1,
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: 10,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      color: c.text,
-      backgroundColor: c.inputBg,
-    },
-    agreeBtn: {
-      backgroundColor: c.primary,
-      borderRadius: 10,
-      paddingHorizontal: 16,
-      paddingVertical: 11,
-      minWidth: 72,
-      alignItems: 'center',
-    },
-    agreeBtnText: {
-      color: c.onPrimary,
-      fontSize: 13.5,
-      fontWeight: '800',
     },
     chatBtn: {
       flexDirection: 'row',

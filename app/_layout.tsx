@@ -6,6 +6,7 @@ import { PushNotificationsGate } from '@/components/PushNotificationsGate';
 import { RideStatusAlerts } from '@/components/RideStatusAlerts';
 import { UpdatePrompt } from '@/components/UpdatePrompt';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { cleanupRideOffers } from '@/lib/rideOffers';
 import { supabaseConfigError } from '@/lib/supabase';
 import { ThemeProvider, useTheme } from '@/lib/theme';
 import { useAuthStore } from '@/store/authStore';
@@ -15,10 +16,20 @@ import { useSoundStore } from '@/store/soundStore';
 function ThemedRoot() {
   const { colors, isDark } = useTheme();
   const initialize = useAuthStore(s => s.initialize);
+  const userId = useAuthStore(s => s.session?.user?.id);
   const hydrateDebug = useDebugStore(s => s.hydrate);
   const hydrateSound = useSoundStore(s => s.hydrate);
 
   useEffect(() => { void hydrateDebug(); }, [hydrateDebug]);
+
+  // Opportunistic cleanup (in addition to optional pg_cron): expire timed-out
+  // proposals/requests and delete unaccepted chats after 24h / accepted after 7d.
+  useEffect(() => {
+    if (!userId) return;
+    void cleanupRideOffers(true);
+    const timer = setInterval(() => void cleanupRideOffers(true), 10 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [userId]);
   useEffect(() => { void hydrateSound(); }, [hydrateSound]);
   useEffect(() => { if (!supabaseConfigError) void initialize(); }, [initialize, supabaseConfigError]);
 

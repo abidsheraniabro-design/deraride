@@ -11,13 +11,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
-  findNodeHandle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MAX_RIDER_DISTANCE_KM } from '@/components/DriverRequestPopup';
 import {
   initials,
   openExternalUrl,
@@ -26,6 +23,7 @@ import {
   whatsappUrl,
 } from '@/lib/contact';
 import { haversineKm, type Coordinates } from '@/lib/location';
+import { ELIGIBLE_DRIVER_RADIUS_KM } from '@/lib/rideBidding';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
 import type { Ride } from '@/store/rideStore';
@@ -44,19 +42,15 @@ type Props = {
   pendingRides: Ride[];
   skippedRideIds: ReadonlySet<string>;
   driverCoords: Coordinates | null;
-  accepting: boolean;
   updating: boolean;
   cancelling: boolean;
-  savingFare: boolean;
   onClose: () => void;
-  onAccept: (ride: Ride) => void;
   onChat: (ride: Ride) => void;
   onHide: (ride: Ride) => void;
   onOpenRide: (ride: Ride) => void;
   onAdvance: (ride: Ride) => void;
   onCancel: (ride: Ride) => void;
   onRelease: (ride: Ride) => void;
-  onSaveFare: (ride: Ride, value: number) => void;
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -73,8 +67,9 @@ const ADVANCE_LABEL: Record<string, string> = {
 
 /**
  * Driver online floating panel. Shows the currently assigned active ride
- * (customer contact, route, status actions, agreed fare, cancel/release) and
- * the nearby unassigned pending requests (Accept / Chat / Hide-Skip).
+ * (customer contact, route, status actions, locked agreed fare, cancel/release)
+ * and the nearby unassigned pending requests (Chat / Deal / Hide-Skip). Pending
+ * requests never expose customer phone details until a deal is accepted.
  */
 export function DriverOnlinePanel({
   visible,
@@ -83,45 +78,23 @@ export function DriverOnlinePanel({
   pendingRides,
   skippedRideIds,
   driverCoords,
-  accepting,
   updating,
   cancelling,
-  savingFare,
   onClose,
-  onAccept,
   onChat,
   onHide,
   onOpenRide,
   onAdvance,
   onCancel,
   onRelease,
-  onSaveFare,
 }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollView>(null);
-  const fareRef = useRef<TextInput>(null);
-  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeCustomer, setActiveCustomer] = useState<CustomerProfile | null>(null);
   const [customers, setCustomers] = useState<Record<string, CustomerProfile>>({});
-  const [fareText, setFareText] = useState('');
   const [brokenAvatar, setBrokenAvatar] = useState('');
-
-  useEffect(
-    () => () => {
-      if (focusTimer.current) clearTimeout(focusTimer.current);
-    },
-    [],
-  );
-
-  useEffect(() => {
-    setFareText(
-      activeRide?.agreed_fare !== null && activeRide?.agreed_fare !== undefined
-        ? String(activeRide.agreed_fare)
-        : '',
-    );
-  }, [activeRide?.id, activeRide?.agreed_fare]);
 
   const activeCustomerId = activeRide?.customer_id ?? null;
   useEffect(() => {
@@ -156,7 +129,7 @@ export function DriverOnlinePanel({
     let mounted = true;
     void supabase
       .from('profiles')
-      .select('id,full_name,phone,avatar_url')
+      .select('id,full_name,avatar_url')
       .in('id', pendingIds)
       .then(({ data }) => {
         if (!mounted) return;
@@ -170,27 +143,6 @@ export function DriverOnlinePanel({
     // pendingKey captures the list of customer ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingKey]);
-
-  function scrollFareAboveKeyboard() {
-    if (focusTimer.current) clearTimeout(focusTimer.current);
-    focusTimer.current = setTimeout(() => {
-      const node = findNodeHandle(fareRef.current);
-      if (node != null) {
-        scrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(node, 140, true);
-      }
-    }, 280);
-  }
-
-  function submitFare() {
-    if (!activeRide || savingFare) return;
-    const value = Number(fareText.replace(/[^0-9.]/g, ''));
-    if (!Number.isFinite(value) || value <= 0) {
-      Alert.alert('Agreed fare', 'Enter the price you agreed with the customer in chat.');
-      return;
-    }
-    Keyboard.dismiss();
-    onSaveFare(activeRide, value);
-  }
 
   function confirmCancelOrRelease() {
     if (!activeRide || cancelling) return;
@@ -359,36 +311,9 @@ export function DriverOnlinePanel({
 
                 <Text style={styles.fareText}>
                   {activeRide.agreed_fare !== null && activeRide.agreed_fare !== undefined
-                    ? `Agreed fare: PKR ${Number(activeRide.agreed_fare).toFixed(0)}`
-                    : 'Fare: Negotiable in chat'}
+                    ? `Agreed Fare: PKR ${Number(activeRide.agreed_fare).toFixed(0)}`
+                    : 'Fare: to be agreed'}
                 </Text>
-
-                <View style={styles.agreeRow}>
-                  <TextInput
-                    ref={fareRef}
-                    value={fareText}
-                    onChangeText={setFareText}
-                    onFocus={scrollFareAboveKeyboard}
-                    keyboardType="numeric"
-                    placeholder="Agreed fare (PKR)"
-                    placeholderTextColor={colors.textMuted}
-                    style={styles.agreeInput}
-                    accessibilityLabel="Agreed fare in Pakistani rupees"
-                  />
-                  <Pressable
-                    disabled={savingFare}
-                    onPress={submitFare}
-                    accessibilityRole="button"
-                    accessibilityLabel="Save agreed fare"
-                    style={[styles.agreeBtn, savingFare && styles.disabled]}
-                  >
-                    {savingFare ? (
-                      <ActivityIndicator color={colors.onPrimary} size="small" />
-                    ) : (
-                      <Text style={styles.agreeBtnText}>Save</Text>
-                    )}
-                  </Pressable>
-                </View>
 
                 <View style={styles.activeActions}>
                   <Pressable
@@ -457,7 +382,6 @@ export function DriverOnlinePanel({
               pendingRides.map(ride => {
                 const customer = customers[ride.customer_id];
                 const name = customer?.full_name?.trim() || 'Customer';
-                const phone = customer?.phone?.trim() || '';
                 const pickupDistance = driverCoords
                   ? haversineKm(driverCoords, {
                       latitude: ride.pickup_lat,
@@ -465,7 +389,7 @@ export function DriverOnlinePanel({
                     })
                   : null;
                 const outOfRange =
-                  pickupDistance !== null && pickupDistance > MAX_RIDER_DISTANCE_KM;
+                  pickupDistance !== null && pickupDistance > ELIGIBLE_DRIVER_RADIUS_KM;
                 const skipped = skippedRideIds.has(ride.id);
                 return (
                   <View
@@ -481,11 +405,9 @@ export function DriverOnlinePanel({
                           <Text numberOfLines={1} style={styles.requestName}>
                             {name}
                           </Text>
-                          {phone ? (
-                            <Text numberOfLines={1} style={styles.requestPhone}>
-                              {phone}
-                            </Text>
-                          ) : null}
+                          <Text numberOfLines={1} style={styles.requestPhone}>
+                            Contact unlocks after mutual accept
+                          </Text>
                         </View>
                       </View>
                       <View style={styles.requestBadges}>
@@ -516,32 +438,18 @@ export function DriverOnlinePanel({
                       {pickupDistance !== null
                         ? `${pickupDistance.toFixed(1)} km from you · `
                         : ''}
-                      Fare: Negotiable in chat
+                      Fare not locked · agree in chat
                     </Text>
 
                     <View style={styles.requestActions}>
                       <Pressable
-                        disabled={accepting || !online}
-                        onPress={() => onAccept(ride)}
-                        accessibilityRole="button"
-                        accessibilityLabel="Accept ride"
-                        style={[
-                          styles.acceptBtn,
-                          (accepting || !online) && styles.disabled,
-                        ]}
-                      >
-                        <Text style={styles.acceptBtnText}>
-                          {accepting ? 'Accepting…' : online ? 'Accept' : 'Offline'}
-                        </Text>
-                      </Pressable>
-                      <Pressable
                         onPress={() => onChat(ride)}
                         accessibilityRole="button"
-                        accessibilityLabel="Chat with customer to negotiate"
+                        accessibilityLabel="Open deal chat with customer"
                         style={[styles.smallBtn, styles.chatBtn]}
                       >
                         <Ionicons name="chatbubbles-outline" size={14} color={colors.primary} />
-                        <Text style={styles.chatBtnText}>Chat</Text>
+                        <Text style={styles.chatBtnText}>Chat / Deal</Text>
                       </Pressable>
                       <Pressable
                         onPress={() => onHide(ride)}
@@ -558,8 +466,8 @@ export function DriverOnlinePanel({
               })
             )}
             <Text style={styles.footerHint}>
-              Hide / Skip dismisses the popup and snoozes alerts for 3 minutes only. The request
-              stays listed here so you can still Accept or Chat.
+              Open Chat / Deal to propose a fare. The ride is booked only when the other side
+              accepts the fare; contact details unlock after that. Hide / Skip snoozes alerts for 3 minutes.
             </Text>
           </ScrollView>
         </View>
@@ -760,35 +668,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
     fareText: {
       color: c.text,
       fontSize: 15.5,
-      fontWeight: '800',
-    },
-    agreeRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-    },
-    agreeInput: {
-      flex: 1,
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: 10,
-      paddingHorizontal: 12,
-      paddingVertical: 9,
-      color: c.text,
-      backgroundColor: c.inputBg,
-      fontSize: 14,
-    },
-    agreeBtn: {
-      backgroundColor: c.primary,
-      borderRadius: 10,
-      paddingHorizontal: 15,
-      paddingVertical: 10,
-      minWidth: 68,
-      alignItems: 'center',
-    },
-    agreeBtnText: {
-      color: c.onPrimary,
-      fontSize: 13,
       fontWeight: '800',
     },
     activeActions: {

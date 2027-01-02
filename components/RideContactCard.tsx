@@ -59,7 +59,8 @@ const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
  * Compact contact header shown above ride chat messages while a ride is active
  * (accepted / arrived / in_progress). Shows the OTHER participant's avatar,
  * name, phone (call + WhatsApp), approximate city and, when the other party is
- * the driver, the car photo, model/colour and number plate.
+ * the driver, the car photo, model/colour and number plate. Never rendered
+ * before mutual acceptance.
  */
 function ContactSkeleton({ styles }: { styles: ReturnType<typeof createStyles> }) {
   return (
@@ -204,13 +205,10 @@ export const RideContactCard = memo(function RideContactCard({ rideId }: { rideI
         ride.driver_id === user.id ||
         (ride.status === 'pending' && ride.driver_id === null)),
   );
-  // Shown for accepted/arrived/in_progress rides, and for a driver who opened
-  // chat on a pending request to negotiate before accepting.
-  const active = Boolean(
-    ride &&
-      (ACTIVE_STATUSES.includes(ride.status) ||
-        (ride.status === 'pending' && viewerIsDriver && ride.driver_id === null)),
-  );
+  // Contact header is only rendered after mutual acceptance. Pre-accept
+  // negotiation lives in the dedicated OfferChat screen, where the
+  // counterparty is read-only and phone/WhatsApp stay hidden.
+  const active = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
 
   // ---- Other participant's profile (and driver profile + car when driver) ----
   useEffect(() => {
@@ -317,11 +315,12 @@ export const RideContactCard = memo(function RideContactCard({ rideId }: { rideI
   if (!otherId || !profileDone) return <ContactSkeleton styles={styles} />;
 
   const driverView = otherIsDriver;
-  // Symmetrical card: customer sees the driver card; driver sees the customer
-  // card (photo, name, phone, call/WhatsApp and pickup city) from profiles.
+  // Contact details are unlocked only after mutual acceptance (active ride).
+  // Before acceptance the counterparty is read-only (photo + name).
+  const contactUnlocked = Boolean(ride && ACTIVE_STATUSES.includes(ride.status));
   const displayName =
     profile?.full_name?.trim() || (driverView ? 'Driver' : 'Customer');
-  const phone = profile?.phone?.trim() || '';
+  const phone = contactUnlocked ? profile?.phone?.trim() || '' : '';
   const avatarUrl = profile?.avatar_url?.trim() || '';
   const carPhotoUrl = car?.car_photo_url?.trim() || '';
   const avatarOk = Boolean(avatarUrl) && brokenAvatar !== avatarUrl;
@@ -438,7 +437,11 @@ export const RideContactCard = memo(function RideContactCard({ rideId }: { rideI
                   </Pressable>
                 </>
               ) : (
-                <Text style={[styles.metaText, styles.muted]}>Phone not provided</Text>
+                <Text style={[styles.metaText, styles.muted]}>
+                  {contactUnlocked
+                    ? 'Phone not provided'
+                    : 'Phone / WhatsApp unlock after mutual accept'}
+                </Text>
               )}
             </View>
 

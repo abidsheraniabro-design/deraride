@@ -33,7 +33,7 @@ import {
   type PlaceValue,
 } from '@/components/LocationPicker';
 import { useCustomerActiveRide } from '@/hooks/useCustomerActiveRide';
-import { isValidPakistaniMobile, placeText } from '@/lib/contact';
+import { isValidPakistaniMobile } from '@/lib/contact';
 import {
   CUSTOMER_PRESENCE_HEARTBEAT_MS,
   CUSTOMER_PRESENCE_TTL_MS,
@@ -48,6 +48,7 @@ import {
   cancelRide,
   withTimeout,
 } from '@/lib/rideActions';
+import { cleanupRideOffers } from '@/lib/rideOffers';
 import { subscribeRideCancelled } from '@/lib/rideSession';
 import { routeBetween } from '@/lib/routing';
 import {
@@ -171,6 +172,7 @@ export default function Home() {
   useFocusEffect(
     useCallback(() => {
       void refreshActiveRide();
+      void cleanupRideOffers();
       if (!user?.id) return;
       let active = true;
       void consumeRepeatRide(user.id)
@@ -604,7 +606,6 @@ export default function Home() {
   const phoneOk = isValidPakistaniMobile(profile?.phone);
   const photoOk = Boolean(profile?.avatar_url);
   const profileComplete = phoneOk && photoOk;
-  const hasCustomDrop = Boolean(drop.address.trim()) && !drop.coords;
   const mapCenter = pickup.coords ?? drop.coords ?? DEFAULT_MAP_CENTER;
 
   async function book() {
@@ -1010,41 +1011,6 @@ export default function Home() {
             onSavePlace={place => setSaveTarget({ kind: 'drop', place })}
           />
 
-          <View style={styles.summary}>
-            <Text numberOfLines={2} style={styles.summaryLine}>
-              <Text style={styles.summaryLabel}>Pickup: </Text>
-              {pickup.address.trim()
-                ? `${placeText(pickup.city, pickup.address)}${
-                    pickup.coords
-                      ? ` (${pickup.coords.latitude.toFixed(4)}, ${pickup.coords.longitude.toFixed(4)})`
-                      : ''
-                  }`
-                : 'Not set'}
-            </Text>
-            <Text numberOfLines={2} style={styles.summaryLine}>
-              <Text style={styles.summaryLabel}>Drop: </Text>
-              {drop.address.trim()
-                ? `${placeText(drop.city, drop.address)}${
-                    drop.coords
-                      ? ` (${drop.coords.latitude.toFixed(4)}, ${drop.coords.longitude.toFixed(4)})`
-                      : ''
-                  }`
-                : 'Not set'}
-            </Text>
-          </View>
-
-          <Text style={styles.fareText}>Fare: Negotiable in chat</Text>
-          <Text style={styles.negotiableHint}>
-            {hasCustomDrop
-              ? 'Custom destination without a map pin: you and the driver agree the fare in chat.'
-              : 'You and the driver agree the price in chat. The route distance is only an estimate.'}
-            {distanceKm !== null
-              ? ` Route distance: ${distanceKm.toFixed(1)} km.`
-              : routing
-                ? ' Calculating route distance…'
-                : ''}
-          </Text>
-
           <Pressable
             disabled={booking || cooldown > 0}
             onPress={() => void book()}
@@ -1064,10 +1030,10 @@ export default function Home() {
               <Ionicons name="car-sport" size={17} color={colors.onPrimary} />
               <Text style={styles.bookBtnText}>
                 {booking
-                  ? 'Booking…'
+                  ? 'Starting live request…'
                   : cooldown > 0
                     ? `Please wait ${cooldown}s`
-                    : 'Book Ride · Fare negotiable'}
+                    : 'Book Ride'}
               </Text>
             </LinearGradient>
           </Pressable>
@@ -1331,38 +1297,6 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       flex: 1,
       color: c.danger,
       fontSize: 12,
-    },
-    summary: {
-      backgroundColor: c.card,
-      borderRadius: 18,
-      borderWidth: 1,
-      borderColor: c.border,
-      padding: 13,
-      gap: 5,
-      shadowColor: c.shadow,
-      shadowOpacity: 0.06,
-      shadowRadius: 10,
-      shadowOffset: { width: 0, height: 4 },
-      elevation: 2,
-    },
-    summaryLine: {
-      color: c.textMuted,
-      fontSize: 12.5,
-      lineHeight: 18,
-    },
-    summaryLabel: {
-      fontWeight: '800',
-      color: c.text,
-    },
-    fareText: {
-      fontSize: 17,
-      fontWeight: '700',
-      color: c.text,
-    },
-    negotiableHint: {
-      color: c.textMuted,
-      fontSize: 12,
-      marginTop: -6,
     },
     bookBtn: {
       borderRadius: 18,

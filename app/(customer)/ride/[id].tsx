@@ -19,12 +19,16 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { FloatingCarMenu } from '@/components/FloatingCarMenu';
 import { MapView } from '@/components/MapView';
 import { RatingModal } from '@/components/RatingModal';
+import { RideOfferThreadList } from '@/components/RideOfferThreadList';
 import { RealtimeDebugLine } from '@/components/RealtimeDebugLine';
 import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton';
 import { RideContactCard } from '@/components/RideContactCard';
 import { RideSafetyActions } from '@/components/RideSafetyActions';
 import { useRealtimeDebugActions } from '@/hooks/useRealtimeDebug';
 import { useFocusedState } from '@/hooks/useFocusedState';
+import { notifyLocal } from '@/lib/notify';
+import { claimRideAcceptanceAnnouncement } from '@/lib/rideAcceptanceNotice';
+import { formatPkr } from '@/lib/rideBidding';
 import { useTheme } from '@/lib/theme';
 import { placeText } from '@/lib/contact';
 import { storePendingFavouriteDrop } from '@/lib/favourites';
@@ -54,7 +58,7 @@ const ACTIVE_STATUSES = ['accepted', 'arrived', 'in_progress'];
 const FALLBACK_POLL_MS = 5000;
 const SEARCH_SAFETY_TIMEOUT_MS = 15000;
 const STATUS_LABEL: Record<string, string> = {
-  pending: 'Finding a nearby driver…',
+  pending: 'Waiting for a driver to accept…',
   accepted: 'Driver accepted your ride',
   arrived: 'Driver has arrived',
   in_progress: 'Ride started',
@@ -280,6 +284,18 @@ export default function CustomerRide() {
     const previous = lastStatus.current;
     lastStatus.current = ride.status;
     if (ride.status === 'completed' && previous !== 'completed') setRatingOpen(true);
+    if (
+      ride.status === 'accepted' &&
+      previous === 'pending' &&
+      claimRideAcceptanceAnnouncement(ride.id)
+    ) {
+      const hasFare = ride.agreed_fare !== null && ride.agreed_fare !== undefined;
+      const title = hasFare
+        ? `Driver accepted PKR ${formatPkr(ride.agreed_fare)}`
+        : 'Driver accepted your ride';
+      Alert.alert(title, hasFare ? 'Agreed fare is locked. Contact and live location are unlocked.' : 'Your driver is heading to pickup.');
+      void notifyLocal(title, hasFare ? 'Agreed fare locked. Open the ride to see contact and live location.' : 'Your driver is heading to pickup.');
+    }
   }, [ride]);
 
   // Memoized so the route effect below is not re-run on every render.
@@ -637,7 +653,7 @@ export default function CustomerRide() {
         {ride.status === 'pending' && (
           <View style={styles.pendingPill}>
             <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={styles.pendingText}>Looking for a driver…</Text>
+            <Text style={styles.pendingText}>Waiting for driver confirmation…</Text>
           </View>
         )}
       </Animated.View>
@@ -654,9 +670,10 @@ export default function CustomerRide() {
             <View style={styles.timeoutHeader}>
               <Ionicons name="time-outline" size={19} color={colors.warning} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.timeoutTitle}>Still searching for a driver...</Text>
+                <Text style={styles.timeoutTitle}>No driver has accepted yet</Text>
                 <Text style={styles.timeoutBody}>
-                  This is taking longer than usual. Retry the connection or cancel your request.
+                  Your request is still live. Keep chatting in driver chats above to agree a fare,
+                  or refresh/cancel and book again.
                 </Text>
               </View>
             </View>
@@ -664,11 +681,11 @@ export default function CustomerRide() {
               <Pressable
                 onPress={retrySearch}
                 accessibilityRole="button"
-                accessibilityLabel="Retry searching for a driver"
+                accessibilityLabel="Refresh driver search"
                 style={[styles.timeoutBtn, styles.timeoutRetry]}
               >
                 <Ionicons name="refresh" size={15} color={colors.primary} />
-                <Text style={styles.timeoutRetryText}>Retry</Text>
+                <Text style={styles.timeoutRetryText}>Refresh</Text>
               </Pressable>
               <Pressable
                 disabled={cancelling}
@@ -682,6 +699,12 @@ export default function CustomerRide() {
                 </Text>
               </Pressable>
             </View>
+          </View>
+        ) : null}
+
+        {ride.status === 'pending' ? (
+          <View style={{ marginBottom: 12 }}>
+            <RideOfferThreadList rideId={id} />
           </View>
         ) : null}
 
@@ -767,24 +790,30 @@ export default function CustomerRide() {
 
         <Text style={styles.fareText}>
           {ride.agreed_fare !== null && ride.agreed_fare !== undefined
-            ? `Agreed fare: PKR ${Number(ride.agreed_fare).toFixed(0)}`
-            : 'Fare: Negotiable in chat'}
+            ? `Agreed Fare: PKR ${formatPkr(ride.agreed_fare)}`
+            : ride.status === 'pending'
+              ? 'Fare: not locked yet'
+              : 'Fare: to be agreed'}
         </Text>
         <Text style={styles.fareHint}>
           {ride.agreed_fare !== null && ride.agreed_fare !== undefined
-            ? 'This is the price recorded by your driver after your chat. Pay it directly as agreed.'
-            : `Chat with ${driverName || 'your driver'} to agree the price. Route distance is only an estimate.`}
+            ? 'This fare was locked when the deal was mutually accepted. Pay it directly as agreed.'
+            : ride.status === 'pending'
+              ? 'Open a driver chat above to agree a price. The fare is locked only after you accept.'
+              : `Agree the price in chat with ${driverName || 'your driver'}. Route distance is only an estimate.`}
         </Text>
 
-        <Pressable
-          onPress={() => router.push(`/(customer)/ride/${id}/chat`)}
-          accessibilityRole="button"
-          accessibilityLabel="Open ride chat"
-          style={styles.chatBtn}
-        >
-          <Ionicons name="chatbubbles-outline" size={18} color={colors.onPrimary} />
-          <Text style={styles.chatBtnText}>Open chat / negotiate</Text>
-        </Pressable>
+        {['accepted', 'arrived', 'in_progress', 'completed'].includes(ride.status) ? (
+          <Pressable
+            onPress={() => router.push(`/(customer)/ride/${id}/chat`)}
+            accessibilityRole="button"
+            accessibilityLabel="Open ride chat"
+            style={styles.chatBtn}
+          >
+            <Ionicons name="chatbubbles-outline" size={18} color={colors.onPrimary} />
+            <Text style={styles.chatBtnText}>Open ride chat (text & voice)</Text>
+          </Pressable>
+        ) : null}
 
         {['pending', 'accepted', 'arrived', 'in_progress'].includes(ride.status) && (
           <Pressable
