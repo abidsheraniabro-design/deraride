@@ -2,7 +2,7 @@
   "expo": {
     "name": "Dera Ride",
     "slug": "dera-ride",
-    "version": "1.0.26",
+    "version": "1.0.27",
     "icon": "./assets/images/icon.png",
     "orientation": "portrait",
     "scheme": "deraride",
@@ -47,7 +47,7 @@
     ],
     "android": {
       "package": "com.deraride.app",
-      "versionCode": 26,
+      "versionCode": 27,
       "googleServicesFile": "./google-services.json",
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {

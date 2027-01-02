@@ -7,7 +7,7 @@ on:
         description: Build run ID that produced deraride-release-apk
         required: true
       tag:
-        description: Release tag (for example v1.0.26)
+        description: Release tag (for example v1.0.27)
         required: true
       target_sha:
         description: Full commit SHA the release tag should point to (defaults to the dispatched ref)
@@ -78,27 +78,22 @@ jobs:
           if [ -z "$TARGET" ]; then TARGET=$(git rev-parse HEAD); fi
           NOTES=$(mktemp)
           cat > "$NOTES" <<'EOF'
-          Dera Ride v1.0.26 — Profile photo progress, SOS pill, invite link, neon navigation, favourites menu, collapsible maps and skeleton loading
+          Dera Ride v1.0.27 — Ride bidding deal chat, draggable request bubbles, 30 km live offers and bottom-nav light themes
 
-          v1.0.26 features and fixes:
-          - Profile photo upload shows real XHR % + progress bar, persistent Upload failed — Retry (retries the same picked photo), Done ✓ + ✓ Uploaded: <filename> pill (photo-<timestamp>.jpg fallback) and auto-hides after ~2.6s; avatar updates immediately.
-          - SOS emergency contacts collapse after save into SOS Contacts (N) • names; tap expands editable rows with Delete/Save, saving collapses back, and no contacts keeps the empty editable state.
-          - Driver pending requests pill uses theme-matched high-contrast solid/accent styling + rotating neon ring; Realtime subscription re-authenticates, uses a unique topic per attempt and removes/retries on CHANNEL_ERROR with backoff while the 5s polling fallback stays active. Offline -> Online plays engine-start.mp3 only after the status update fully succeeds, and failed updates roll back and stop sound.
-          - Main Profile & Settings is read-only identity; phone editing moved to Profile Settings modal with 03XXXXXXXXX / +92XXXXXXXXXX validation. Invite friends uses native Share.share + Copy Link + permanent releases/latest/download/app-release.apk link from lib/appLinks.ts (no signed temporary URLs), with iOS note.
-          - Bottom nav active pill slides/springs between tabs with animated icon/label scale/fade/color + rotating SVG neon ring; safe-area bottom spacing preserved. Collapsible inline Home/ride maps trigger Leaflet invalidateSize on every resize.
-          - Floating draggable car pill with persisted AsyncStorage position, edge peek/restore, door-open animation + door-open.mp3; local Favourite Drivers/Favourite Customers/Favourite Drop Locations (max 5, tap prefills Drop, Call/WhatsApp/Edit/Delete) in a side sheet.
-          - Fixed-height shimmer skeletons for profiles, SOS, requests, discovery, ride cards/screens and score/earnings cards; Home bottom padding/safe-area fixes keep Drop and Book controls clear of the dock.
-          - Version 1.0.26 / versionCode 26; tsc --noEmit and 25 node tests pass. No SQL migration; Firebase/push and booking/RPC contracts unchanged.
+          v1.0.27 features and fixes:
+          - Booking starts a live request session without a fixed fare/bill summary; Pickup/Drop then Book Ride creates the request visible to online drivers within 30 km.
+          - Eligible drivers receive push notifications plus separate draggable customer-icon bubbles that stay clear of the bottom navigation/dock; tapping a bubble opens that customer's dedicated deal chat.
+          - Pre-accept chat has a per-driver thread with read-only counterparty photo/name and Pickup → Drop header; phone/WhatsApp stay hidden until mutual acceptance.
+          - Sticky deal box accepts numeric fare (e.g. 1000) and Ask Confirmation sends `PKR 1000 | Pickup → Drop`; normal text and voice chat continue below.
+          - Deal actions Accepted ✅ / Reject ❌ / Counter ❕ work for both sides; rejected or unanswered proposals expire after 60 seconds and negotiation can restart.
+          - Mutual acceptance books the ride, locks Agreed Fare: PKR X, shows the route summary, notifies the driver Booked! / Ride Confirmed and the customer Driver accepted PKR X, removes competing offers, unlocks phone/WhatsApp and starts two-way live location/ETA.
+          - Expired/dead driver offers leave the customer request live; unaccepted offer chats/messages/offers expire within 24h and accepted rides/threads within 7d via cleanup_ride_offers() RPC, optional hourly pg_cron and opportunistic client cleanup.
+          - Bottom-nav light themes Mint Green Mix, Peach Mix, Apple Rose Mix and Orange Mix replace the old dark palettes; active pill, notch and safe-area spacing polished.
+          - Apply supabase/migrations/0015_ride_bidding_chat.sql; deploy send-push with JWT verification disabled and Database Webhooks on public.rides and public.ride_offers (INSERT/UPDATE).
+          - Version 1.0.27 / versionCode 27; tsc --noEmit and 41 node tests pass. Existing rides/messages and booking/RPC contracts unchanged.
 
-          Included from v1.0.25 — Ride OTP/realtime jitter fix, map stability and layout fixes:
-          - OTP modal memoized with stable handlers, editable input while verifying, single Android keyboard path; Realtime diagnostics isolated in an external store so events never rerender the ride screen or OTP modal.
-          - Shared ride ordering/dedupe helpers ignore mirrored live-coordinate-only updates, reject stale/duplicate updated_at/status rows and add broadcast ts + ~5.5m jitter threshold.
-          - Map invalidates on layout, ResizeObserver, keyboard hide, focus regain, app foreground and OTP close; fitToken includes status + route target; location updates throttled to 2.5s; route injected only when changed; Leaflet CDN timeout shows Map failed to load — Retry.
-          - Collapsible default-collapsed RideContactCard with fixed-height loading skeleton; customer bottom safe-area padding; no duplicate contact card in chat; ride screens, card, mini-map and dashboard pending subscriptions pause on blur via useFocusEffect.
-          - Version 1.0.25 / versionCode 25; tsc --noEmit and 14 node tests pass. No SQL migration; Firebase/push and booking/RPC contracts unchanged.
-
-          Included from v1.0.25 — Ride OTP/realtime jitter fix, map stability and layout fixes (see v1.0.25 release notes).
-          Earlier releases: v1.0.24 fixed the searching freeze, Back/Cancel and RPC timeouts; v1.0.23 added FCM push, Ride Start OTP and enhanced SOS; v1.0.22 added Saved Places, ETA/Navigate, Share Ride, Today earnings and chat quick replies.
+          Included from v1.0.26 — profile photo progress, SOS pill, invite link, neon navigation, favourites menu, collapsible maps and skeleton loading.
+          Earlier releases: v1.0.25 fixed ride OTP/realtime jitter, map stability and layout; v1.0.24 fixed the searching freeze, Back/Cancel and RPC timeouts; v1.0.23 added FCM push, Ride Start OTP and enhanced SOS; v1.0.22 added Saved Places, ETA/Navigate, Share Ride, Today earnings and chat quick replies.
 
           EOF
           NOTES_BODY=$(cat "$NOTES")

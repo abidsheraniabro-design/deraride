@@ -21,9 +21,11 @@ jobs:
           set -euo pipefail
           test -s supabase/migrations/0013_device_tokens.sql
           test -s supabase/migrations/0014_ride_start_otp.sql
+          test -s supabase/migrations/0015_ride_bidding_chat.sql
           test -s supabase/functions/send-push/index.ts
           grep -qF "create table if not exists public.device_tokens" supabase/migrations/0013_device_tokens.sql
           grep -qF "start_ride_with_otp" supabase/migrations/0014_ride_start_otp.sql
+          grep -qF "create table if not exists public.ride_offers" supabase/migrations/0015_ride_bidding_chat.sql
           grep -qF "FIREBASE_SERVICE_ACCOUNT" supabase/functions/send-push/index.ts
           grep -qF "FIREBASE_SERVICE_ACCOUNT" README.md
           test -s google-services.json
@@ -232,7 +234,7 @@ jobs:
           grep -qF "audio_url" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain chat voice fields"; exit 1; }
           grep -qF "driver-pending-" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver pending ride channel"; exit 1; }
           grep -qF "Out of range" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the out-of-range popup badge"; exit 1; }
-          grep -qF "Chat / Negotiate" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the popup chat/negotiate action"; exit 1; }
+          grep -qF "Chat / Deal" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the pending request chat/deal action"; exit 1; }
           grep -qF "Hide / Skip" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the popup hide/skip action"; exit 1; }
           grep -qF "Fare: Negotiable in chat" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the negotiable fare label"; exit 1; }
           grep -qF "customer_location" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer live-location broadcast"; exit 1; }
@@ -273,10 +275,10 @@ jobs:
           grep -qF "customer_presence" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer_presence demand table query"; exit 1; }
           grep -qF "Looking for a ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver Customers discovery section"; exit 1; }
           grep -qF "No customers sharing demand right now." "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver demand empty state"; exit 1; }
-          grep -qF "Frost Mountain" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Frost Mountain theme"; exit 1; }
-          grep -qF "Midnight Drive" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Midnight Drive theme"; exit 1; }
-          grep -qF "Emerald Valley" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Emerald Valley theme"; exit 1; }
-          grep -qF "Royal Dusk" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Royal Dusk theme"; exit 1; }
+          grep -qF "Mint Green Mix" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Mint Green Mix theme"; exit 1; }
+          grep -qF "Peach Mix" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Peach Mix theme"; exit 1; }
+          grep -qF "Apple Rose Mix" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Apple Rose Mix theme"; exit 1; }
+          grep -qF "Orange Mix" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Orange Mix theme"; exit 1; }
           grep -qF "app_theme" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the persisted app_theme key"; exit 1; }
           grep -qF "Profile & Settings" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the consolidated Profile & Settings screen"; exit 1; }
           grep -qF "Could not load your account" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the DB-first account loading error state"; exit 1; }
@@ -328,9 +330,26 @@ jobs:
           grep -qF "Send SOS SMS with ride details" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the SOS SMS action"; exit 1; }
           grep -qF "Share Ride details" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the SOS Share Ride details action"; exit 1; }
           grep -qF "Nothing is dialled or sent until you confirm" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the SOS no-auto-dial confirmation copy"; exit 1; }
-          grep -qF "Still searching for a driver..." "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the searching safety timeout card"; exit 1; }
+          grep -qF "No driver has accepted yet" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the live request timeout card"; exit 1; }
           grep -qF "Cancel search" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the sticky Cancel search action"; exit 1; }
-          grep -qF "Retry searching for a driver" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the searching Retry action"; exit 1; }
+          grep -qF "Refresh driver search" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the searching Refresh action"; exit 1; }
+          grep -qF "ensure_ride_offer" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ensure_ride_offer RPC"; exit 1; }
+          grep -qF "send_offer_message" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the send_offer_message RPC"; exit 1; }
+          grep -qF "propose_ride_deal" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the propose_ride_deal RPC"; exit 1; }
+          grep -qF "counter_ride_deal" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the counter_ride_deal RPC"; exit 1; }
+          grep -qF "accept_ride_deal" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the accept_ride_deal RPC"; exit 1; }
+          grep -qF "reject_ride_deal" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the reject_ride_deal RPC"; exit 1; }
+          grep -qF "cleanup_ride_offers" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the cleanup_ride_offers call"; exit 1; }
+          grep -qF "Ask Confirmation" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the sticky deal Ask Confirmation action"; exit 1; }
+          grep -qF "Accepted ✅" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Accepted deal action"; exit 1; }
+          grep -qF "Reject ❌" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Reject deal action"; exit 1; }
+          grep -qF "Counter ❕" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the Counter deal action"; exit 1; }
+          grep -qF "Booked! / Ride Confirmed" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the driver booking confirmation"; exit 1; }
+          grep -qF "Driver accepted PKR" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer acceptance notice"; exit 1; }
+          grep -qF "Agreed Fare: PKR" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the locked agreed fare label"; exit 1; }
+          grep -qF "Driver chats & deals" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer offer thread list"; exit 1; }
+          grep -qF "Enter fare (e.g. 1000)" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the deal fare input"; exit 1; }
+          grep -qF "Pickup → Drop" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the deal route summary"; exit 1; }
           grep -qF "Booking is taking longer than expected" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the booking timeout Retry/Cancel dialog"; exit 1; }
           grep -qF "Ride cancelled. You can book a new ride now." "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the cancellation reset notice"; exit 1; }
           grep -qF "Could not load your ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ride load error fallback"; exit 1; }
@@ -351,6 +370,6 @@ jobs:
           grep -qF "0x00000010" "$RUNNER_TEMP/android-manifest.txt" || { echo "::error::Manifest does not use adjustResize (0x10)"; exit 1; }
           grep -qE 'scheme.*="deraride"' "$RUNNER_TEMP/android-manifest.txt" || { echo "::error::Manifest has no deraride deep-link scheme"; exit 1; }
 
-          echo "APK verified: versionName=$VERSION_NAME versionCode=$VERSION_CODE size=$APK_MB MB, bundle has Supabase URL+anon key, OSRM, Nominatim, book_ride/cancel_ride/release_ride RPCs, chat+voice + role-aware quick reply chips, contact header, driver request popup, cancelled ride/Book New Ride state, Nearby Pending Ride Requests + Skipped badge, Ride request sound setting with bundled new-ride/car-start sounds, live location, ride alerts, rating modal, driver scoreboard, Driver Dashboard Today/This week earnings summary, Saved Places + Repeat Last Ride, customer/driver ETA lines + driver Navigate geo:/Google Maps buttons + Share Ride + SOS tel:/sms: confirmation with saved emergency contact, FCM device_tokens + push_notifications_ toggle + ride-updates channel + Push notifications setting, ride-start OTP customer/start_ride_with_otp/get_ride_start_otp strings, Emergency contacts (SOS) Contact 1/Contact 2 + enhanced Call 15/SMS/Share SOS sheet, OAuth exchange, in-app updater (GitHub releases list -> single highest semver, persisted Later skip, pre-install latest re-verify, fixed deraride-update.apk + cache cleanup, installer intent + Check for Updates), gated Realtime diagnostics, v1.0.23 safety/notification features with v1.0.22 saved places/ETA/earnings/quick replies and v1.0.21 clean Customer Home/Driver Dashboard hero (no top shortcut pills, scenic hero under status bar, single safe-area inset; login/driver-setup safe-area padding) and v1.0.20 DB-authoritative role/driver_setup routing (profiles.role + driver_profiles completeness, no AsyncStorage override), notched bottom tabs/Drivers+Customers discovery/opt-in customer_presence demand/Profile & Settings/4 persisted themes (Frost Mountain, Midnight Drive, Emerald Valley, Royal Dusk), attribution, INTERNET+CAMERA+POST_NOTIFICATIONS+REQUEST_INSTALL_PACKAGES+VIBRATE permissions, adjustResize, deraride scheme"
+          echo "APK verified: versionName=$VERSION_NAME versionCode=$VERSION_CODE size=$APK_MB MB, bundle has Supabase URL+anon key, OSRM, Nominatim, book_ride/cancel_ride/release_ride RPCs, chat+voice + role-aware quick reply chips, contact header, driver request popup, cancelled ride/Book New Ride state, Nearby Pending Ride Requests + Skipped badge, Ride request sound setting with bundled new-ride/car-start sounds, live location, ride alerts, rating modal, driver scoreboard, Driver Dashboard Today/This week earnings summary, Saved Places + Repeat Last Ride, customer/driver ETA lines + driver Navigate geo:/Google Maps buttons + Share Ride + SOS tel:/sms: confirmation with saved emergency contact, FCM device_tokens + push_notifications_ toggle + ride-updates channel + Push notifications setting, ride-start OTP customer/start_ride_with_otp/get_ride_start_otp strings, Emergency contacts (SOS) Contact 1/Contact 2 + enhanced Call 15/SMS/Share SOS sheet, OAuth exchange, in-app updater (GitHub releases list -> single highest semver, persisted Later skip, pre-install latest re-verify, fixed deraride-update.apk + cache cleanup, installer intent + Check for Updates), gated Realtime diagnostics, v1.0.23 safety/notification features with v1.0.22 saved places/ETA/earnings/quick replies and v1.0.21 clean Customer Home/Driver Dashboard hero (no top shortcut pills, scenic hero under status bar, single safe-area inset; login/driver-setup safe-area padding) and v1.0.20 DB-authoritative role/driver_setup routing (profiles.role + driver_profiles completeness, no AsyncStorage override), notched bottom tabs/Drivers+Customers discovery/opt-in customer_presence demand/Profile & Settings/4 persisted themes (Mint Green Mix, Peach Mix, Apple Rose Mix, Orange Mix), v1.0.27 ride bidding deal chat + draggable request bubbles + 60s counter/accept/reject + agreed fare lock + 24h/7d cleanup, attribution, INTERNET+CAMERA+POST_NOTIFICATIONS+REQUEST_INSTALL_PACKAGES+VIBRATE permissions, adjustResize, deraride scheme"
       - uses: actions/upload-artifact@v4
         with: { name: deraride-release-apk, path: android/app/build/outputs/apk/release/*.apk }
