@@ -350,7 +350,7 @@ jobs:
           grep -qF "Driver chats & deals" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the customer offer thread list"; exit 1; }
           grep -qF "Enter fare (e.g. 1000)" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the deal fare input"; exit 1; }
           grep -qF "Pickup" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the deal route summary"; exit 1; }
-          grep -qF "auto-added" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the deal route auto-add hint"; exit 1; }
+          grep -qF "Deal offer" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the deal offer card"; exit 1; }
           grep -qF "Booking is taking longer than expected" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the booking timeout Retry/Cancel dialog"; exit 1; }
           grep -qF "Ride cancelled. You can book a new ride now." "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the cancellation reset notice"; exit 1; }
           grep -qF "Could not load your ride" "$RUNNER_TEMP/index.android.bundle" || { echo "::error::Bundle does not contain the ride load error fallback"; exit 1; }
