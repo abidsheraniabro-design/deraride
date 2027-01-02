@@ -156,7 +156,7 @@ export default function Profile() {
         style={styles.screen}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 18, paddingBottom: isSetup ? insets.bottom + 30 : tabSpace + 26 },
+          { paddingTop: insets.top + 18, paddingBottom: isSetup ? insets.bottom + 30 : tabSpace + 32 },
         ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}

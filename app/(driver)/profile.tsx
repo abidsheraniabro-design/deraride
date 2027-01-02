@@ -87,7 +87,7 @@ export default function DriverProfile() {
         style={styles.screen}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 18, paddingBottom: tabSpace + 26 },
+          { paddingTop: insets.top + 18, paddingBottom: tabSpace + 32 },
         ]}
         showsVerticalScrollIndicator={false}
       >

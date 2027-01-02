@@ -31,9 +31,9 @@ function MiniPreview({ theme }: { theme: ThemeDefinition }) {
         </View>
       </View>
       <View style={[styles.previewDock, { backgroundColor: c.bottomBarBg }]}>
-        <View style={[styles.previewDockDot, { backgroundColor: c.accent }]} />
-        <View style={[styles.previewDockDot, { backgroundColor: c.textMuted, opacity: 0.7 }]} />
-        <View style={[styles.previewDockDot, { backgroundColor: c.textMuted, opacity: 0.7 }]} />
+        <View style={[styles.previewDockDot, { backgroundColor: c.neonGlow }]} />
+        <View style={[styles.previewDockDot, { backgroundColor: c.bottomBarInactive, opacity: 0.86 }]} />
+        <View style={[styles.previewDockDot, { backgroundColor: c.bottomBarInactive, opacity: 0.86 }]} />
       </View>
     </View>
   );
@@ -104,8 +104,8 @@ export function ThemePicker() {
                   {[
                     theme.colors.background,
                     theme.colors.card,
-                    theme.colors.primary,
                     theme.colors.accent,
+                    theme.colors.neonGlow,
                     theme.colors.bottomBarBg,
                   ].map((swatch, index) => (
                     <View

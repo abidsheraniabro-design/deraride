@@ -7,39 +7,44 @@ const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 let ringCounter = 0;
 
-function roundedRectPath(width: number, height: number, radius: number): string {
-  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
-  const w = Math.max(0, width);
-  const h = Math.max(0, height);
+function roundedRectPath(width: number, height: number, radius: number, inset: number): string {
+  const w = Math.max(2, width - inset * 2);
+  const h = Math.max(2, height - inset * 2);
+  const r = Math.max(0, Math.min(radius - inset, w / 2, h / 2));
+  const x = inset;
+  const y = inset;
   return [
-    `M ${r} 0`,
-    `H ${w - r}`,
-    `A ${r} ${r} 0 0 1 ${w} ${r}`,
-    `V ${h - r}`,
-    `A ${r} ${r} 0 0 1 ${w - r} ${h}`,
-    `H ${r}`,
-    `A ${r} ${r} 0 0 1 0 ${h - r}`,
-    `V ${r}`,
-    `A ${r} ${r} 0 0 1 ${r} 0`,
+    `M ${x + r} ${y}`,
+    `H ${x + w - r}`,
+    `A ${r} ${r} 0 0 1 ${x + w} ${y + r}`,
+    `V ${y + h - r}`,
+    `A ${r} ${r} 0 0 1 ${x + w - r} ${y + h}`,
+    `H ${x + r}`,
+    `A ${r} ${r} 0 0 1 ${x} ${y + h - r}`,
+    `V ${y + r}`,
+    `A ${r} ${r} 0 0 1 ${x + r} ${y}`,
     'Z',
   ].join(' ');
 }
 
-function perimeter(width: number, height: number, radius: number): number {
-  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
-  return Math.max(1, 2 * (width + height) - 8 * r + 2 * Math.PI * r);
+function perimeter(width: number, height: number, radius: number, inset: number): number {
+  const w = Math.max(2, width - inset * 2);
+  const h = Math.max(2, height - inset * 2);
+  const r = Math.max(0, Math.min(radius - inset, w / 2, h / 2));
+  return Math.max(1, 2 * (w + h) - 8 * r + 2 * Math.PI * r);
 }
 
 /**
- * Rotating neon glow ring rendered with react-native-svg: a rounded-rect path
- * with a moving gradient dash (rotates around circles and travels around
- * pills) plus a soft pulsing outer glow. Theme-matched teal/green.
+ * Thin concentric neon ring rendered with react-native-svg. It sits tightly
+ * against the edge of the active tab bubble (not a detached halo), rotates a
+ * bright gradient dash around the perimeter and gently pulses. All strokes use
+ * the active theme's `neonGlow` token so the ring changes with the theme.
  */
 export function NeonRing({
   width,
   height,
   radius,
-  strokeWidth = 2.4,
+  strokeWidth = 2,
   style,
   active = true,
 }: {
@@ -53,14 +58,14 @@ export function NeonRing({
   const { colors } = useTheme();
   const gradId = useRef(`neon-ring-${++ringCounter}`).current;
   const spin = useRef(new Animated.Value(0)).current;
-  const pulse = useRef(new Animated.Value(0.55)).current;
+  const pulse = useRef(new Animated.Value(0.7)).current;
 
   useEffect(() => {
     if (!active) return;
     const rotation = Animated.loop(
       Animated.timing(spin, {
         toValue: 1,
-        duration: 2300,
+        duration: 2400,
         easing: Easing.linear,
         useNativeDriver: false,
       }),
@@ -69,13 +74,13 @@ export function NeonRing({
       Animated.sequence([
         Animated.timing(pulse, {
           toValue: 1,
-          duration: 900,
+          duration: 850,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: false,
         }),
         Animated.timing(pulse, {
-          toValue: 0.55,
-          duration: 900,
+          toValue: 0.7,
+          duration: 850,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: false,
         }),
@@ -89,16 +94,23 @@ export function NeonRing({
     };
   }, [active, pulse, spin]);
 
-  const path = useMemo(() => roundedRectPath(width, height, radius), [height, radius, width]);
-  const length = useMemo(() => perimeter(width, height, radius), [height, radius, width]);
-  const dashLength = length * 0.3;
+  const inset = Math.max(strokeWidth + 1.1, 1.5);
+  const path = useMemo(
+    () => roundedRectPath(width, height, radius, inset),
+    [height, inset, radius, width],
+  );
+  const length = useMemo(
+    () => perimeter(width, height, radius, inset),
+    [height, inset, radius, width],
+  );
+  const dashLength = length * 0.34;
   const dashOffset = spin.interpolate({
     inputRange: [0, 1],
     outputRange: [0, -length],
   });
   const glowOpacity = pulse.interpolate({
-    inputRange: [0.55, 1],
-    outputRange: [0.35, 0.95],
+    inputRange: [0.7, 1],
+    outputRange: [0.16, 0.38],
   });
 
   if (width <= 1 || height <= 1) return null;
@@ -113,32 +125,32 @@ export function NeonRing({
       <Svg width={width} height={height}>
         <Defs>
           <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor={colors.accent} stopOpacity="1" />
-            <Stop offset="0.5" stopColor={colors.primary} stopOpacity="1" />
-            <Stop offset="1" stopColor={colors.accent} stopOpacity="1" />
+            <Stop offset="0" stopColor={colors.neonGlow} stopOpacity="1" />
+            <Stop offset="0.5" stopColor={colors.secondary} stopOpacity="1" />
+            <Stop offset="1" stopColor={colors.neonGlow} stopOpacity="1" />
           </LinearGradient>
         </Defs>
         <AnimatedPath
           d={path}
           fill="none"
-          stroke={colors.accent}
-          strokeWidth={strokeWidth * 2.8}
+          stroke={colors.neonGlow}
+          strokeWidth={strokeWidth + 2.4}
           strokeOpacity={glowOpacity as unknown as number}
           strokeLinecap="round"
         />
         <Path
           d={path}
           fill="none"
-          stroke={colors.accent}
+          stroke={colors.neonGlow}
           strokeWidth={strokeWidth}
-          strokeOpacity={0.28}
+          strokeOpacity={0.55}
         />
         <AnimatedPath
           d={path}
           fill="none"
           stroke={`url(#${gradId})`}
           strokeWidth={strokeWidth}
-          strokeDasharray={`${dashLength} ${length - dashLength}`}
+          strokeDasharray={`${dashLength} ${Math.max(0, length - dashLength)}`}
           strokeDashoffset={dashOffset as unknown as number}
           strokeLinecap="round"
         />

@@ -893,8 +893,8 @@ export default function Home() {
         <ScrollView
           ref={scrollRef}
           style={styles.panelScroll}
-          contentContainerStyle={[styles.panel, { paddingBottom: tabSpace + 44 }]}
-          scrollIndicatorInsets={{ bottom: tabSpace + 18 }}
+          contentContainerStyle={[styles.panel, { paddingBottom: tabSpace + 56 }]}
+          scrollIndicatorInsets={{ bottom: tabSpace + 12 }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           onScrollBeginDrag={Keyboard.dismiss}
@@ -1121,7 +1121,7 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       minWidth: 0,
     },
     heroKicker: {
-      color: '#99F6E4',
+      color: c.onDarkMuted,
       fontSize: 10,
       fontWeight: '800',
       letterSpacing: 1,

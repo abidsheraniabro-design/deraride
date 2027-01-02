@@ -295,7 +295,7 @@ export default function CustomerDiscovery() {
             accessibilityLabel="Refresh nearby drivers"
             style={styles.heroBtn}
           >
-            <Ionicons name="refresh" size={15} color="#F0FDFA" />
+            <Ionicons name="refresh" size={15} color={colors.onDark} />
             <Text style={styles.heroBtnText}>Refresh</Text>
           </Pressable>
         </View>
@@ -318,7 +318,7 @@ export default function CustomerDiscovery() {
 
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={[styles.content, { paddingBottom: tabSpace + 22 }]}
+        contentContainerStyle={[styles.content, { paddingBottom: tabSpace + 30 }]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -486,7 +486,7 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       gap: 10,
     },
     heroKicker: {
-      color: '#99F6E4',
+      color: c.onDarkMuted,
       fontSize: 10,
       fontWeight: '800',
       letterSpacing: 1,
@@ -504,13 +504,13 @@ const createStyles = (c: ReturnType<typeof useTheme>['colors']) =>
       gap: 4,
       backgroundColor: 'rgba(255, 255, 255, 0.16)',
       borderWidth: StyleSheet.hairlineWidth,
-      borderColor: 'rgba(94, 234, 212, 0.42)',
+      borderColor: c.neonGlow,
       borderRadius: 14,
       paddingHorizontal: 11,
       paddingVertical: 8,
     },
     heroBtnText: {
-      color: '#F0FDFA',
+      color: c.onDark,
       fontWeight: '800',
       fontSize: 12,
     },
